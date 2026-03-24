@@ -19,10 +19,12 @@ const (
 	OutputText = "text"
 	OutputJSON = "json"
 
-	exitCodeSuccess = 0
-	exitCodeError   = 1
-	exitCodeUsage   = 2
-	exitCodeAuth    = 3
+	exitCodeSuccess         = 0
+	exitCodeError           = 1
+	exitCodeUsage           = 2
+	exitCodeAuth            = 3
+	exitCodeDecrypt         = 4
+	exitCodeVersionConflict = 5
 )
 
 var errTerminalNotSupported = errors.New("terminal input is not supported")
@@ -143,6 +145,16 @@ func (r *CommandRunner) Run(args []string) int {
 		return r.runLogin(commandArgs, rootFlags)
 	case "logout":
 		return r.runLogout(commandArgs, rootFlags)
+	case "list":
+		return r.runList(commandArgs, rootFlags)
+	case "get":
+		return r.runGet(commandArgs, rootFlags)
+	case "add":
+		return r.runAdd(commandArgs, rootFlags)
+	case "update":
+		return r.runUpdate(commandArgs, rootFlags)
+	case "delete":
+		return r.runDelete(commandArgs, rootFlags)
 	case "help", "-h", "--help":
 		r.printUsage(r.stdout)
 		return exitCodeSuccess
@@ -517,6 +529,18 @@ func (r *CommandRunner) mapCommandError(err error) cliError {
 				Code:     apiErr.Code,
 				Message:  apiErr.Message,
 			}
+		case domain.ErrorCodeNotFound:
+			return cliError{
+				ExitCode: exitCodeError,
+				Code:     apiErr.Code,
+				Message:  "item not found",
+			}
+		case domain.ErrorCodeVersionConflict:
+			return cliError{
+				ExitCode: exitCodeVersionConflict,
+				Code:     apiErr.Code,
+				Message:  "version conflict",
+			}
 		default:
 			message := strings.TrimSpace(apiErr.Message)
 			if message == "" {
@@ -552,6 +576,11 @@ func (r *CommandRunner) printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  register   register a new user")
 	fmt.Fprintln(w, "  login      authenticate and save a session token")
 	fmt.Fprintln(w, "  logout     revoke the current session and delete it locally")
+	fmt.Fprintln(w, "  list       list encrypted items for the current user")
+	fmt.Fprintln(w, "  get        decrypt and print a single item")
+	fmt.Fprintln(w, "  add        create a new encrypted item")
+	fmt.Fprintln(w, "  update     update an existing encrypted item")
+	fmt.Fprintln(w, "  delete     delete an existing item")
 }
 
 func newPasswordReader(stdin io.Reader, promptWriter io.Writer) func(string) (string, error) {
