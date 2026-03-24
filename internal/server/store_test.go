@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const defaultTestPostgresDSN = "postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable"
+const defaultTestPostgresDSN = "postgres://postgres:postgres@127.0.0.1:5433/postgres?sslmode=disable"
 const integrationEnvFlag = "GOPHERSPASS_RUN_INTEGRATION"
 
 func TestApplyMigrationsRejectsNilDB(t *testing.T) {
