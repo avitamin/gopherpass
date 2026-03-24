@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	appcrypto "github.com/avitamin/gopherspass/internal/crypto"
@@ -17,6 +18,7 @@ const (
 	pathAuthRegister = "/api/v1/auth/register"
 	pathAuthLogin    = "/api/v1/auth/login"
 	pathAuthLogout   = "/api/v1/auth/logout"
+	pathItems        = "/api/v1/items"
 )
 
 type authActions struct {
@@ -27,13 +29,22 @@ type authActions struct {
 	deleteSession    func(context.Context, string) error
 }
 
+type itemActions struct {
+	createItem func(context.Context, string, domain.CreateItemRequest) (*Item, error)
+	listItems  func(context.Context, string) ([]domain.ItemSummary, error)
+	getItem    func(context.Context, string, string) (*Item, error)
+	updateItem func(context.Context, string, string, domain.UpdateItemRequest) (*Item, error)
+	deleteItem func(context.Context, string, string, int64) error
+}
+
 type httpHandler struct {
-	auth authActions
+	auth  authActions
+	items itemActions
 }
 
 func NewHandler(store *Store) http.Handler {
 	if store == nil {
-		return newHandler(authActions{})
+		return newHandler(authActions{}, itemActions{})
 	}
 
 	return newHandler(authActions{
@@ -42,11 +53,20 @@ func NewHandler(store *Store) http.Handler {
 		createSession:    store.CreateSession,
 		getSession:       store.GetSession,
 		deleteSession:    store.DeleteSession,
+	}, itemActions{
+		createItem: store.CreateItem,
+		listItems:  store.ListItems,
+		getItem:    store.GetItem,
+		updateItem: store.UpdateItem,
+		deleteItem: store.DeleteItem,
 	})
 }
 
-func newHandler(actions authActions) http.Handler {
-	return &httpHandler{auth: actions}
+func newHandler(auth authActions, items itemActions) http.Handler {
+	return &httpHandler{
+		auth:  auth,
+		items: items,
+	}
 }
 
 func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -74,8 +94,15 @@ func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.writeMethodNotAllowed(w, http.MethodPost)
 			return
 		}
-		h.handleLogout(w, r)
+		h.requireAuth(h.handleLogout).ServeHTTP(w, r)
+	case pathItems:
+		h.serveItemsCollection(w, r)
 	default:
+		if isItemResourcePath(r.URL.Path) {
+			h.serveItemResource(w, r)
+			return
+		}
+
 		h.writeError(w, http.StatusNotFound, domain.ErrorCodeNotFound, "resource not found")
 	}
 }
@@ -149,25 +176,129 @@ func (h *httpHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *httpHandler) handleLogout(w http.ResponseWriter, r *http.Request) {
-	token, err := bearerToken(r.Header.Get("Authorization"))
-	if err != nil {
-		h.writeError(w, http.StatusUnauthorized, domain.ErrorCodeUnauthorized, "authorization required")
-		return
-	}
-
-	if _, err := h.auth.getSessionOrErr(r.Context(), token); err != nil {
-		if errors.Is(err, ErrUnauthorized) {
-			h.writeError(w, http.StatusUnauthorized, domain.ErrorCodeUnauthorized, "authorization required")
-			return
-		}
-
-		h.writeError(w, http.StatusInternalServerError, domain.ErrorCodeInternalError, "internal server error")
-		return
-	}
-
+func (h *httpHandler) handleLogout(w http.ResponseWriter, r *http.Request, _ *Session, token string) {
 	if err := h.auth.deleteSessionOrErr(r.Context(), token); err != nil {
 		h.writeError(w, http.StatusInternalServerError, domain.ErrorCodeInternalError, "internal server error")
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *httpHandler) serveItemsCollection(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodPost:
+		h.requireAuth(h.handleCreateItem).ServeHTTP(w, r)
+	case http.MethodGet:
+		h.requireAuth(h.handleListItems).ServeHTTP(w, r)
+	default:
+		h.writeMethodNotAllowed(w, strings.Join([]string{http.MethodGet, http.MethodPost}, ", "))
+	}
+}
+
+func (h *httpHandler) serveItemResource(w http.ResponseWriter, r *http.Request) {
+	itemID, ok := itemIDFromPath(r.URL.Path)
+	if !ok {
+		h.writeError(w, http.StatusNotFound, domain.ErrorCodeNotFound, "resource not found")
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		h.requireAuth(func(w http.ResponseWriter, r *http.Request, session *Session, _ string) {
+			h.handleGetItem(w, r, session, itemID)
+		}).ServeHTTP(w, r)
+	case http.MethodPut:
+		h.requireAuth(func(w http.ResponseWriter, r *http.Request, session *Session, _ string) {
+			h.handleUpdateItem(w, r, session, itemID)
+		}).ServeHTTP(w, r)
+	case http.MethodDelete:
+		h.requireAuth(func(w http.ResponseWriter, r *http.Request, session *Session, _ string) {
+			h.handleDeleteItem(w, r, session, itemID)
+		}).ServeHTTP(w, r)
+	default:
+		h.writeMethodNotAllowed(w, strings.Join([]string{http.MethodGet, http.MethodPut, http.MethodDelete}, ", "))
+	}
+}
+
+func (h *httpHandler) handleCreateItem(w http.ResponseWriter, r *http.Request, session *Session, _ string) {
+	var req domain.CreateItemRequest
+	if err := decodeJSON(r, &req); err != nil {
+		h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, err.Error())
+		return
+	}
+
+	item, err := h.items.createItemOrErr(r.Context(), session.UserID, req)
+	if err != nil {
+		h.writeItemError(w, err)
+		return
+	}
+
+	h.writeJSON(w, http.StatusCreated, domain.CreateItemResponse{
+		ID:        item.ID,
+		Version:   item.Version,
+		CreatedAt: item.CreatedAt,
+		UpdatedAt: item.UpdatedAt,
+	})
+}
+
+func (h *httpHandler) handleListItems(w http.ResponseWriter, r *http.Request, session *Session, _ string) {
+	items, err := h.items.listItemsOrErr(r.Context(), session.UserID)
+	if err != nil {
+		h.writeItemError(w, err)
+		return
+	}
+
+	h.writeJSON(w, http.StatusOK, domain.ListItemsResponse{Items: items})
+}
+
+func (h *httpHandler) handleGetItem(w http.ResponseWriter, r *http.Request, session *Session, itemID string) {
+	item, err := h.items.getItemOrErr(r.Context(), session.UserID, itemID)
+	if err != nil {
+		h.writeItemError(w, err)
+		return
+	}
+
+	h.writeJSON(w, http.StatusOK, domain.ItemEnvelope{
+		ID:         item.ID,
+		Type:       item.Type,
+		Ciphertext: item.Ciphertext,
+		Nonce:      item.Nonce,
+		Version:    item.Version,
+		CreatedAt:  item.CreatedAt,
+		UpdatedAt:  item.UpdatedAt,
+	})
+}
+
+func (h *httpHandler) handleUpdateItem(w http.ResponseWriter, r *http.Request, session *Session, itemID string) {
+	var req domain.UpdateItemRequest
+	if err := decodeJSON(r, &req); err != nil {
+		h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, err.Error())
+		return
+	}
+
+	item, err := h.items.updateItemOrErr(r.Context(), session.UserID, itemID, req)
+	if err != nil {
+		h.writeItemError(w, err)
+		return
+	}
+
+	h.writeJSON(w, http.StatusOK, domain.UpdateItemResponse{
+		ID:        item.ID,
+		Version:   item.Version,
+		UpdatedAt: item.UpdatedAt,
+	})
+}
+
+func (h *httpHandler) handleDeleteItem(w http.ResponseWriter, r *http.Request, session *Session, itemID string) {
+	version, err := deleteItemVersion(r)
+	if err != nil {
+		h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, err.Error())
+		return
+	}
+
+	if err := h.items.deleteItemOrErr(r.Context(), session.UserID, itemID, version); err != nil {
+		h.writeItemError(w, err)
 		return
 	}
 
@@ -232,6 +363,84 @@ func (a authActions) deleteSessionOrErr(ctx context.Context, token string) error
 	return a.deleteSession(ctx, token)
 }
 
+func (a itemActions) createItemOrErr(ctx context.Context, userID string, req domain.CreateItemRequest) (*Item, error) {
+	if a.createItem == nil {
+		return nil, errors.New("create item action is not configured")
+	}
+
+	return a.createItem(ctx, userID, req)
+}
+
+func (a itemActions) listItemsOrErr(ctx context.Context, userID string) ([]domain.ItemSummary, error) {
+	if a.listItems == nil {
+		return nil, errors.New("list items action is not configured")
+	}
+
+	return a.listItems(ctx, userID)
+}
+
+func (a itemActions) getItemOrErr(ctx context.Context, userID, itemID string) (*Item, error) {
+	if a.getItem == nil {
+		return nil, errors.New("get item action is not configured")
+	}
+
+	return a.getItem(ctx, userID, itemID)
+}
+
+func (a itemActions) updateItemOrErr(ctx context.Context, userID, itemID string, req domain.UpdateItemRequest) (*Item, error) {
+	if a.updateItem == nil {
+		return nil, errors.New("update item action is not configured")
+	}
+
+	return a.updateItem(ctx, userID, itemID, req)
+}
+
+func (a itemActions) deleteItemOrErr(ctx context.Context, userID, itemID string, version int64) error {
+	if a.deleteItem == nil {
+		return errors.New("delete item action is not configured")
+	}
+
+	return a.deleteItem(ctx, userID, itemID, version)
+}
+
+type authorizedHandler func(http.ResponseWriter, *http.Request, *Session, string)
+
+func (h *httpHandler) requireAuth(next authorizedHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token, err := bearerToken(r.Header.Get("Authorization"))
+		if err != nil {
+			h.writeError(w, http.StatusUnauthorized, domain.ErrorCodeUnauthorized, "authorization required")
+			return
+		}
+
+		session, err := h.auth.getSessionOrErr(r.Context(), token)
+		if err != nil {
+			if errors.Is(err, ErrUnauthorized) {
+				h.writeError(w, http.StatusUnauthorized, domain.ErrorCodeUnauthorized, "authorization required")
+				return
+			}
+
+			h.writeError(w, http.StatusInternalServerError, domain.ErrorCodeInternalError, "internal server error")
+			return
+		}
+
+		next(w, r, session, token)
+	}
+}
+
+func (h *httpHandler) writeItemError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrInvalidItem):
+		h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, "invalid item request")
+	case errors.Is(err, ErrItemNotFound):
+		h.writeError(w, http.StatusNotFound, domain.ErrorCodeNotFound, "item not found")
+	case errors.Is(err, ErrVersionConflict):
+		h.writeError(w, http.StatusConflict, domain.ErrorCodeVersionConflict, "item version conflict")
+	default:
+		h.writeError(w, http.StatusInternalServerError, domain.ErrorCodeInternalError, "internal server error")
+	}
+}
+
 func decodeJSON(r *http.Request, dst any) error {
 	if r.Body == nil {
 		return errors.New("request body is required")
@@ -266,4 +475,35 @@ func bearerToken(header string) (string, error) {
 	}
 
 	return parts[1], nil
+}
+
+func isItemResourcePath(path string) bool {
+	return strings.HasPrefix(path, pathItems+"/")
+}
+
+func itemIDFromPath(path string) (string, bool) {
+	if !isItemResourcePath(path) {
+		return "", false
+	}
+
+	itemID := strings.TrimPrefix(path, pathItems+"/")
+	if itemID == "" || strings.Contains(itemID, "/") {
+		return "", false
+	}
+
+	return itemID, true
+}
+
+func deleteItemVersion(r *http.Request) (int64, error) {
+	value := strings.TrimSpace(r.URL.Query().Get("version"))
+	if value == "" {
+		return 0, errors.New("version query parameter is required")
+	}
+
+	version, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || version < 1 {
+		return 0, errors.New("version query parameter must be a positive integer")
+	}
+
+	return version, nil
 }

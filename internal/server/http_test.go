@@ -34,7 +34,7 @@ func TestHandlerHealthz(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 
-	newHandler(authActions{}).ServeHTTP(recorder, request)
+	newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
@@ -54,7 +54,7 @@ func TestHandlerHealthzRejectsMethodNotAllowed(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/healthz", nil)
 
-	newHandler(authActions{}).ServeHTTP(recorder, request)
+	newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
 
 	assertErrorResponse(t, recorder, http.StatusMethodNotAllowed, domain.ErrorCodeInvalidRequest)
 
@@ -69,7 +69,7 @@ func TestHandlerReturnsJSONNotFound(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/unknown", nil)
 
-	newHandler(authActions{}).ServeHTTP(recorder, request)
+	newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
 
 	assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
 }
@@ -85,7 +85,7 @@ func TestHandlerRegister(t *testing.T) {
 			gotPassword = password
 			return &User{ID: "usr_123"}, nil
 		},
-	})
+	}, itemActions{})
 
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"correct horse battery staple"}`))
@@ -114,7 +114,7 @@ func TestHandlerRegisterRejectsInvalidRequest(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"","password":"secret"}`))
 
-	newHandler(authActions{}).ServeHTTP(recorder, request)
+	newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
 
 	assertErrorResponse(t, recorder, http.StatusBadRequest, domain.ErrorCodeInvalidRequest)
 }
@@ -126,7 +126,7 @@ func TestHandlerRegisterRejectsUsernameTaken(t *testing.T) {
 		createUser: func(context.Context, string, string) (*User, error) {
 			return nil, ErrUsernameTaken
 		},
-	})
+	}, itemActions{})
 
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"secret"}`))
@@ -158,7 +158,7 @@ func TestHandlerLogin(t *testing.T) {
 				ExpiresAt: expiresAt,
 			}, nil
 		},
-	})
+	}, itemActions{})
 
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"username":"alice","password":"correct horse battery staple"}`))
@@ -187,7 +187,7 @@ func TestHandlerLoginRejectsInvalidRequest(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"username":"alice","password":"secret","extra":true}`))
 
-	newHandler(authActions{}).ServeHTTP(recorder, request)
+	newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
 
 	assertErrorResponse(t, recorder, http.StatusBadRequest, domain.ErrorCodeInvalidRequest)
 }
@@ -199,7 +199,7 @@ func TestHandlerLoginRejectsInvalidCredentials(t *testing.T) {
 		authenticateUser: func(context.Context, string, string) (*User, error) {
 			return nil, ErrInvalidCredentials
 		},
-	})
+	}, itemActions{})
 
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"username":"alice","password":"wrong password"}`))
@@ -219,7 +219,7 @@ func TestHandlerLoginHandlesSessionCreationFailure(t *testing.T) {
 		createSession: func(context.Context, string) (*Session, error) {
 			return nil, errors.New("boom")
 		},
-	})
+	}, itemActions{})
 
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"username":"alice","password":"secret"}`))
@@ -245,7 +245,7 @@ func TestHandlerLogout(t *testing.T) {
 			deletedToken = token
 			return nil
 		},
-	})
+	}, itemActions{})
 
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
@@ -273,7 +273,7 @@ func TestHandlerLogoutRejectsUnauthorized(t *testing.T) {
 		getSession: func(context.Context, string) (*Session, error) {
 			return nil, ErrUnauthorized
 		},
-	})
+	}, itemActions{})
 
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
@@ -290,7 +290,7 @@ func TestHandlerLogoutRejectsMissingAuthorizationHeader(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
 
-	newHandler(authActions{}).ServeHTTP(recorder, request)
+	newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
 
 	assertErrorResponse(t, recorder, http.StatusUnauthorized, domain.ErrorCodeUnauthorized)
 }
@@ -305,7 +305,7 @@ func TestHandlerLogoutHandlesDeleteFailure(t *testing.T) {
 		deleteSession: func(context.Context, string) error {
 			return errors.New("boom")
 		},
-	})
+	}, itemActions{})
 
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
@@ -323,7 +323,7 @@ func TestHandlerUsesJSONErrorsForInternalFailures(t *testing.T) {
 		createUser: func(context.Context, string, string) (*User, error) {
 			return nil, errors.New("boom")
 		},
-	})
+	}, itemActions{})
 
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"secret"}`))
@@ -331,6 +331,373 @@ func TestHandlerUsesJSONErrorsForInternalFailures(t *testing.T) {
 	handler.ServeHTTP(recorder, request)
 
 	assertErrorResponse(t, recorder, http.StatusInternalServerError, domain.ErrorCodeInternalError)
+}
+
+func TestHandlerCreateItemAuthorized(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC)
+	handler := newHandler(authActions{
+		getSession: func(_ context.Context, token string) (*Session, error) {
+			if token != "opaque-session-token" {
+				t.Fatalf("GetSession() token = %q, want %q", token, "opaque-session-token")
+			}
+
+			return &Session{Token: token, UserID: "usr_123"}, nil
+		},
+	}, itemActions{
+		createItem: func(_ context.Context, userID string, req domain.CreateItemRequest) (*Item, error) {
+			if userID != "usr_123" {
+				t.Fatalf("CreateItem() userID = %q, want %q", userID, "usr_123")
+			}
+			if req.Type != domain.ItemTypeLoginPassword || req.Ciphertext != "ciphertext-1" || req.Nonce != "nonce-1" {
+				t.Fatalf("CreateItem() request = %+v", req)
+			}
+
+			return &Item{
+				ID:        "itm_123",
+				UserID:    userID,
+				Type:      req.Type,
+				Version:   1,
+				CreatedAt: now,
+				UpdatedAt: now,
+			}, nil
+		},
+	})
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/items", bytes.NewBufferString(`{"type":"login_password","ciphertext":"ciphertext-1","nonce":"nonce-1"}`))
+	request.Header.Set("Authorization", "Bearer opaque-session-token")
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusCreated)
+	}
+
+	var response domain.CreateItemResponse
+	decodeResponseJSON(t, recorder, &response)
+
+	if response.ID != "itm_123" {
+		t.Fatalf("id = %q, want %q", response.ID, "itm_123")
+	}
+	if response.Version != 1 {
+		t.Fatalf("version = %d, want %d", response.Version, 1)
+	}
+	if !response.CreatedAt.Equal(now) || !response.UpdatedAt.Equal(now) {
+		t.Fatalf("timestamps = (%v, %v), want (%v, %v)", response.CreatedAt, response.UpdatedAt, now, now)
+	}
+}
+
+func TestHandlerListItemsAuthorizedSafeSummary(t *testing.T) {
+	t.Parallel()
+
+	updatedAt := time.Date(2026, 3, 24, 12, 5, 0, 0, time.UTC)
+	handler := newHandler(authActions{
+		getSession: func(context.Context, string) (*Session, error) {
+			return &Session{UserID: "usr_123"}, nil
+		},
+	}, itemActions{
+		listItems: func(_ context.Context, userID string) ([]domain.ItemSummary, error) {
+			if userID != "usr_123" {
+				t.Fatalf("ListItems() userID = %q, want %q", userID, "usr_123")
+			}
+
+			return []domain.ItemSummary{
+				{
+					ID:        "itm_123",
+					Type:      domain.ItemTypeText,
+					Version:   3,
+					UpdatedAt: updatedAt,
+				},
+			}, nil
+		},
+	})
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	request.Header.Set("Authorization", "Bearer opaque-session-token")
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+
+	if body := recorder.Body.String(); strings.Contains(body, `"ciphertext"`) || strings.Contains(body, `"nonce"`) {
+		t.Fatalf("list body exposes protected fields: %s", body)
+	}
+
+	var response domain.ListItemsResponse
+	decodeResponseJSON(t, recorder, &response)
+
+	if len(response.Items) != 1 {
+		t.Fatalf("items len = %d, want %d", len(response.Items), 1)
+	}
+	if response.Items[0].ID != "itm_123" || response.Items[0].Type != domain.ItemTypeText || response.Items[0].Version != 3 {
+		t.Fatalf("item summary = %+v", response.Items[0])
+	}
+	if !response.Items[0].UpdatedAt.Equal(updatedAt) {
+		t.Fatalf("updated_at = %v, want %v", response.Items[0].UpdatedAt, updatedAt)
+	}
+}
+
+func TestHandlerGetItemAuthorized(t *testing.T) {
+	t.Parallel()
+
+	createdAt := time.Date(2026, 3, 24, 10, 0, 0, 0, time.UTC)
+	updatedAt := time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC)
+	handler := newHandler(authActions{
+		getSession: func(context.Context, string) (*Session, error) {
+			return &Session{UserID: "usr_123"}, nil
+		},
+	}, itemActions{
+		getItem: func(_ context.Context, userID, itemID string) (*Item, error) {
+			if userID != "usr_123" || itemID != "itm_123" {
+				t.Fatalf("GetItem() args = (%q, %q), want (%q, %q)", userID, itemID, "usr_123", "itm_123")
+			}
+
+			return &Item{
+				ID:         itemID,
+				UserID:     userID,
+				Type:       domain.ItemTypeCard,
+				Ciphertext: "ciphertext-1",
+				Nonce:      "nonce-1",
+				Version:    3,
+				CreatedAt:  createdAt,
+				UpdatedAt:  updatedAt,
+			}, nil
+		},
+	})
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/items/itm_123", nil)
+	request.Header.Set("Authorization", "Bearer opaque-session-token")
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+
+	var response domain.ItemEnvelope
+	decodeResponseJSON(t, recorder, &response)
+
+	if response.ID != "itm_123" || response.Type != domain.ItemTypeCard || response.Ciphertext != "ciphertext-1" || response.Nonce != "nonce-1" || response.Version != 3 {
+		t.Fatalf("response = %+v", response)
+	}
+	if !response.CreatedAt.Equal(createdAt) || !response.UpdatedAt.Equal(updatedAt) {
+		t.Fatalf("timestamps = (%v, %v), want (%v, %v)", response.CreatedAt, response.UpdatedAt, createdAt, updatedAt)
+	}
+}
+
+func TestHandlerUpdateItemAuthorized(t *testing.T) {
+	t.Parallel()
+
+	updatedAt := time.Date(2026, 3, 24, 12, 15, 0, 0, time.UTC)
+	handler := newHandler(authActions{
+		getSession: func(context.Context, string) (*Session, error) {
+			return &Session{UserID: "usr_123"}, nil
+		},
+	}, itemActions{
+		updateItem: func(_ context.Context, userID, itemID string, req domain.UpdateItemRequest) (*Item, error) {
+			if userID != "usr_123" || itemID != "itm_123" {
+				t.Fatalf("UpdateItem() args = (%q, %q), want (%q, %q)", userID, itemID, "usr_123", "itm_123")
+			}
+			if req.Type != domain.ItemTypeText || req.Ciphertext != "ciphertext-2" || req.Nonce != "nonce-2" || req.Version != 3 {
+				t.Fatalf("UpdateItem() request = %+v", req)
+			}
+
+			return &Item{
+				ID:        itemID,
+				UserID:    userID,
+				Type:      req.Type,
+				Version:   4,
+				UpdatedAt: updatedAt,
+			}, nil
+		},
+	})
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPut, "/api/v1/items/itm_123", bytes.NewBufferString(`{"type":"text","ciphertext":"ciphertext-2","nonce":"nonce-2","version":3}`))
+	request.Header.Set("Authorization", "Bearer opaque-session-token")
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+
+	var response domain.UpdateItemResponse
+	decodeResponseJSON(t, recorder, &response)
+
+	if response.ID != "itm_123" || response.Version != 4 {
+		t.Fatalf("response = %+v", response)
+	}
+	if !response.UpdatedAt.Equal(updatedAt) {
+		t.Fatalf("updated_at = %v, want %v", response.UpdatedAt, updatedAt)
+	}
+}
+
+func TestHandlerDeleteItemAuthorized(t *testing.T) {
+	t.Parallel()
+
+	handler := newHandler(authActions{
+		getSession: func(context.Context, string) (*Session, error) {
+			return &Session{UserID: "usr_123"}, nil
+		},
+	}, itemActions{
+		deleteItem: func(_ context.Context, userID, itemID string, version int64) error {
+			if userID != "usr_123" || itemID != "itm_123" || version != 4 {
+				t.Fatalf("DeleteItem() args = (%q, %q, %d), want (%q, %q, %d)", userID, itemID, version, "usr_123", "itm_123", 4)
+			}
+
+			return nil
+		},
+	})
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodDelete, "/api/v1/items/itm_123?version=4", nil)
+	request.Header.Set("Authorization", "Bearer opaque-session-token")
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusNoContent)
+	}
+
+	if recorder.Body.Len() != 0 {
+		t.Fatalf("body = %q, want empty", recorder.Body.String())
+	}
+}
+
+func TestHandlerItemsRejectUnauthorized(t *testing.T) {
+	t.Parallel()
+
+	endpoints := []struct {
+		name   string
+		method string
+		url    string
+		body   string
+	}{
+		{name: "create", method: http.MethodPost, url: "/api/v1/items", body: `{"type":"text","ciphertext":"ciphertext-1","nonce":"nonce-1"}`},
+		{name: "list", method: http.MethodGet, url: "/api/v1/items"},
+		{name: "get", method: http.MethodGet, url: "/api/v1/items/itm_123"},
+		{name: "update", method: http.MethodPut, url: "/api/v1/items/itm_123", body: `{"type":"text","ciphertext":"ciphertext-2","nonce":"nonce-2","version":1}`},
+		{name: "delete", method: http.MethodDelete, url: "/api/v1/items/itm_123?version=1"},
+	}
+	authCases := []struct {
+		name             string
+		header           string
+		wantSessionCalls int
+	}{
+		{name: "missing token"},
+		{name: "invalid token", header: "Bearer invalid-token", wantSessionCalls: 1},
+	}
+
+	for _, authCase := range authCases {
+		authCase := authCase
+		t.Run(authCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			for _, endpoint := range endpoints {
+				endpoint := endpoint
+				t.Run(endpoint.name, func(t *testing.T) {
+					t.Parallel()
+
+					sessionCalls := 0
+					handler := newHandler(authActions{
+						getSession: func(_ context.Context, token string) (*Session, error) {
+							sessionCalls++
+							if token != "invalid-token" {
+								t.Fatalf("GetSession() token = %q, want %q", token, "invalid-token")
+							}
+							return nil, ErrUnauthorized
+						},
+					}, failingItemActions(t))
+
+					var body io.Reader
+					if endpoint.body != "" {
+						body = strings.NewReader(endpoint.body)
+					}
+
+					request := httptest.NewRequest(endpoint.method, endpoint.url, body)
+					if authCase.header != "" {
+						request.Header.Set("Authorization", authCase.header)
+					}
+
+					recorder := httptest.NewRecorder()
+					handler.ServeHTTP(recorder, request)
+
+					assertErrorResponse(t, recorder, http.StatusUnauthorized, domain.ErrorCodeUnauthorized)
+
+					if sessionCalls != authCase.wantSessionCalls {
+						t.Fatalf("getSession calls = %d, want %d", sessionCalls, authCase.wantSessionCalls)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestHandlerItemVersionConflict(t *testing.T) {
+	t.Parallel()
+
+	conflictCases := []struct {
+		name    string
+		method  string
+		url     string
+		body    string
+		actions itemActions
+	}{
+		{
+			name:   "update",
+			method: http.MethodPut,
+			url:    "/api/v1/items/itm_123",
+			body:   `{"type":"text","ciphertext":"ciphertext-2","nonce":"nonce-2","version":3}`,
+			actions: itemActions{
+				updateItem: func(context.Context, string, string, domain.UpdateItemRequest) (*Item, error) {
+					return nil, ErrVersionConflict
+				},
+			},
+		},
+		{
+			name:   "delete",
+			method: http.MethodDelete,
+			url:    "/api/v1/items/itm_123?version=3",
+			actions: itemActions{
+				deleteItem: func(context.Context, string, string, int64) error {
+					return ErrVersionConflict
+				},
+			},
+		},
+	}
+
+	for _, conflictCase := range conflictCases {
+		conflictCase := conflictCase
+		t.Run(conflictCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			handler := newHandler(authActions{
+				getSession: func(context.Context, string) (*Session, error) {
+					return &Session{UserID: "usr_123"}, nil
+				},
+			}, conflictCase.actions)
+
+			var body io.Reader
+			if conflictCase.body != "" {
+				body = strings.NewReader(conflictCase.body)
+			}
+
+			request := httptest.NewRequest(conflictCase.method, conflictCase.url, body)
+			request.Header.Set("Authorization", "Bearer opaque-session-token")
+
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusConflict, domain.ErrorCodeVersionConflict)
+		})
+	}
 }
 
 func TestIntegrationNewHandlerAuthFlow(t *testing.T) {
@@ -446,6 +813,33 @@ func postRequest(t *testing.T, url string, payload any, token string) *http.Resp
 	}
 
 	return response
+}
+
+func failingItemActions(t *testing.T) itemActions {
+	t.Helper()
+
+	return itemActions{
+		createItem: func(context.Context, string, domain.CreateItemRequest) (*Item, error) {
+			t.Fatal("createItem should not be called")
+			return nil, nil
+		},
+		listItems: func(context.Context, string) ([]domain.ItemSummary, error) {
+			t.Fatal("listItems should not be called")
+			return nil, nil
+		},
+		getItem: func(context.Context, string, string) (*Item, error) {
+			t.Fatal("getItem should not be called")
+			return nil, nil
+		},
+		updateItem: func(context.Context, string, string, domain.UpdateItemRequest) (*Item, error) {
+			t.Fatal("updateItem should not be called")
+			return nil, nil
+		},
+		deleteItem: func(context.Context, string, string, int64) error {
+			t.Fatal("deleteItem should not be called")
+			return nil
+		},
+	}
 }
 
 func decodeHTTPResponseJSON(t *testing.T, response *http.Response, dst any) {
