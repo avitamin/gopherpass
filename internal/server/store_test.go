@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/avitamin/gopherspass/internal/domain"
 )
 
 func TestApplyMigrationsRejectsNilDB(t *testing.T) {
@@ -189,6 +191,322 @@ func TestIntegrationLogoutAndExpiredSession(t *testing.T) {
 	}
 
 	assertSessionMissing(t, ctx, db, expiringSession.Token)
+}
+
+func TestIntegrationItemCreateListGet(t *testing.T) {
+	db := openIntegrationDB(t)
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	resetIntegrationSchema(t, ctx, db)
+
+	store := newStore(db)
+	user, err := store.CreateUser(ctx, "alice", "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("CreateUser() error = %v", err)
+	}
+
+	firstTime := time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return firstTime }
+
+	firstItem, err := store.CreateItem(ctx, user.ID, domain.CreateItemRequest{
+		Type:       domain.ItemTypeText,
+		Ciphertext: "ciphertext-1",
+		Nonce:      "nonce-1",
+	})
+	if err != nil {
+		t.Fatalf("CreateItem() first item error = %v", err)
+	}
+
+	secondTime := firstTime.Add(time.Minute)
+	store.now = func() time.Time { return secondTime }
+
+	secondItem, err := store.CreateItem(ctx, user.ID, domain.CreateItemRequest{
+		Type:       domain.ItemTypeLoginPassword,
+		Ciphertext: "ciphertext-2",
+		Nonce:      "nonce-2",
+	})
+	if err != nil {
+		t.Fatalf("CreateItem() second item error = %v", err)
+	}
+
+	if firstItem.Version != 1 || secondItem.Version != 1 {
+		t.Fatalf("CreateItem() versions = (%d, %d), want both 1", firstItem.Version, secondItem.Version)
+	}
+
+	if firstItem.UserID != user.ID || secondItem.UserID != user.ID {
+		t.Fatalf("CreateItem() user IDs = (%q, %q), want both %q", firstItem.UserID, secondItem.UserID, user.ID)
+	}
+
+	items, err := store.ListItems(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("ListItems() error = %v", err)
+	}
+
+	if len(items) != 2 {
+		t.Fatalf("ListItems() len = %d, want 2", len(items))
+	}
+
+	if items[0].ID != secondItem.ID || items[1].ID != firstItem.ID {
+		t.Fatalf("ListItems() order = (%q, %q), want (%q, %q)", items[0].ID, items[1].ID, secondItem.ID, firstItem.ID)
+	}
+
+	gotItem, err := store.GetItem(ctx, user.ID, firstItem.ID)
+	if err != nil {
+		t.Fatalf("GetItem() error = %v", err)
+	}
+
+	if gotItem.Type != firstItem.Type || gotItem.Ciphertext != firstItem.Ciphertext || gotItem.Nonce != firstItem.Nonce {
+		t.Fatalf("GetItem() returned %+v, want stored envelope fields preserved", gotItem)
+	}
+
+	if !gotItem.CreatedAt.Equal(firstItem.CreatedAt) || !gotItem.UpdatedAt.Equal(firstItem.UpdatedAt) {
+		t.Fatalf("GetItem() timestamps = (%v, %v), want (%v, %v)", gotItem.CreatedAt, gotItem.UpdatedAt, firstItem.CreatedAt, firstItem.UpdatedAt)
+	}
+}
+
+func TestIntegrationItemStaleUpdateAndDelete(t *testing.T) {
+	db := openIntegrationDB(t)
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	resetIntegrationSchema(t, ctx, db)
+
+	store := newStore(db)
+	user, err := store.CreateUser(ctx, "alice", "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("CreateUser() error = %v", err)
+	}
+
+	baseTime := time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return baseTime }
+
+	item, err := store.CreateItem(ctx, user.ID, domain.CreateItemRequest{
+		Type:       domain.ItemTypeText,
+		Ciphertext: "ciphertext-1",
+		Nonce:      "nonce-1",
+	})
+	if err != nil {
+		t.Fatalf("CreateItem() error = %v", err)
+	}
+
+	store.now = func() time.Time { return baseTime.Add(time.Minute) }
+
+	updatedItem, err := store.UpdateItem(ctx, user.ID, item.ID, domain.UpdateItemRequest{
+		Type:       domain.ItemTypeText,
+		Ciphertext: "ciphertext-2",
+		Nonce:      "nonce-2",
+		Version:    item.Version,
+	})
+	if err != nil {
+		t.Fatalf("UpdateItem() error = %v", err)
+	}
+
+	if updatedItem.Version != item.Version+1 {
+		t.Fatalf("UpdateItem() version = %d, want %d", updatedItem.Version, item.Version+1)
+	}
+
+	_, err = store.UpdateItem(ctx, user.ID, item.ID, domain.UpdateItemRequest{
+		Type:       domain.ItemTypeText,
+		Ciphertext: "ciphertext-3",
+		Nonce:      "nonce-3",
+		Version:    item.Version,
+	})
+	if err != ErrVersionConflict {
+		t.Fatalf("stale UpdateItem() error = %v, want %v", err, ErrVersionConflict)
+	}
+
+	err = store.DeleteItem(ctx, user.ID, item.ID, item.Version)
+	if err != ErrVersionConflict {
+		t.Fatalf("stale DeleteItem() error = %v, want %v", err, ErrVersionConflict)
+	}
+
+	gotItem, err := store.GetItem(ctx, user.ID, item.ID)
+	if err != nil {
+		t.Fatalf("GetItem() after stale delete error = %v", err)
+	}
+
+	if gotItem.Version != updatedItem.Version {
+		t.Fatalf("GetItem() version after stale delete = %d, want %d", gotItem.Version, updatedItem.Version)
+	}
+
+	if err := store.DeleteItem(ctx, user.ID, item.ID, updatedItem.Version); err != nil {
+		t.Fatalf("DeleteItem() with current version error = %v", err)
+	}
+
+	_, err = store.GetItem(ctx, user.ID, item.ID)
+	if err != ErrItemNotFound {
+		t.Fatalf("GetItem() after DeleteItem error = %v, want %v", err, ErrItemNotFound)
+	}
+}
+
+func TestIntegrationItemConcurrentDeleteKeepsVersionConflict(t *testing.T) {
+	db := openIntegrationDB(t)
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	resetIntegrationSchema(t, ctx, db)
+
+	store := newStore(db)
+	user, err := store.CreateUser(ctx, "alice", "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("CreateUser() error = %v", err)
+	}
+
+	t.Run("update", func(t *testing.T) {
+		item := mustCreateItemForConflictTest(t, ctx, store, user.ID)
+		err := runConcurrentDeleteConflictScenario(ctx, db, item.ID, user.ID, func(runCtx context.Context) error {
+			_, err := store.UpdateItem(runCtx, user.ID, item.ID, domain.UpdateItemRequest{
+				Type:       domain.ItemTypeText,
+				Ciphertext: "ciphertext-updated",
+				Nonce:      "nonce-updated",
+				Version:    item.Version,
+			})
+			return err
+		})
+		if err != ErrVersionConflict {
+			t.Fatalf("UpdateItem() error = %v, want %v", err, ErrVersionConflict)
+		}
+	})
+
+	t.Run("delete", func(t *testing.T) {
+		item := mustCreateItemForConflictTest(t, ctx, store, user.ID)
+		err := runConcurrentDeleteConflictScenario(ctx, db, item.ID, user.ID, func(runCtx context.Context) error {
+			return store.DeleteItem(runCtx, user.ID, item.ID, item.Version)
+		})
+		if err != ErrVersionConflict {
+			t.Fatalf("DeleteItem() error = %v, want %v", err, ErrVersionConflict)
+		}
+	})
+}
+
+func TestIntegrationItemOwnerIsolation(t *testing.T) {
+	db := openIntegrationDB(t)
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	resetIntegrationSchema(t, ctx, db)
+
+	store := newStore(db)
+	owner, err := store.CreateUser(ctx, "alice", "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("CreateUser() owner error = %v", err)
+	}
+
+	otherUser, err := store.CreateUser(ctx, "bob", "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("CreateUser() other user error = %v", err)
+	}
+
+	item, err := store.CreateItem(ctx, owner.ID, domain.CreateItemRequest{
+		Type:       domain.ItemTypeCard,
+		Ciphertext: "ciphertext-owner",
+		Nonce:      "nonce-owner",
+	})
+	if err != nil {
+		t.Fatalf("CreateItem() owner item error = %v", err)
+	}
+
+	otherItems, err := store.ListItems(ctx, otherUser.ID)
+	if err != nil {
+		t.Fatalf("ListItems() other user error = %v", err)
+	}
+
+	if len(otherItems) != 0 {
+		t.Fatalf("ListItems() other user len = %d, want 0", len(otherItems))
+	}
+
+	_, err = store.GetItem(ctx, otherUser.ID, item.ID)
+	if err != ErrItemNotFound {
+		t.Fatalf("GetItem() other user error = %v, want %v", err, ErrItemNotFound)
+	}
+
+	_, err = store.UpdateItem(ctx, otherUser.ID, item.ID, domain.UpdateItemRequest{
+		Type:       domain.ItemTypeCard,
+		Ciphertext: "ciphertext-other",
+		Nonce:      "nonce-other",
+		Version:    item.Version,
+	})
+	if err != ErrItemNotFound {
+		t.Fatalf("UpdateItem() other user error = %v, want %v", err, ErrItemNotFound)
+	}
+
+	err = store.DeleteItem(ctx, otherUser.ID, item.ID, item.Version)
+	if err != ErrItemNotFound {
+		t.Fatalf("DeleteItem() other user error = %v, want %v", err, ErrItemNotFound)
+	}
+
+	ownerItem, err := store.GetItem(ctx, owner.ID, item.ID)
+	if err != nil {
+		t.Fatalf("GetItem() owner after isolation checks error = %v", err)
+	}
+
+	if ownerItem.Ciphertext != item.Ciphertext {
+		t.Fatalf("GetItem() owner ciphertext = %q, want %q", ownerItem.Ciphertext, item.Ciphertext)
+	}
+}
+
+func mustCreateItemForConflictTest(t *testing.T, ctx context.Context, store *Store, userID string) *Item {
+	t.Helper()
+
+	item, err := store.CreateItem(ctx, userID, domain.CreateItemRequest{
+		Type:       domain.ItemTypeText,
+		Ciphertext: "ciphertext-1",
+		Nonce:      "nonce-1",
+	})
+	if err != nil {
+		t.Fatalf("CreateItem() error = %v", err)
+	}
+
+	return item
+}
+
+func runConcurrentDeleteConflictScenario(ctx context.Context, db *sql.DB, itemID, userID string, mutate func(context.Context) error) error {
+	lockTx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer lockTx.Rollback()
+
+	var lockedID string
+	if err := lockTx.QueryRowContext(
+		ctx,
+		`SELECT id
+		 FROM items
+		 WHERE id = $1 AND user_id = $2
+		 FOR UPDATE`,
+		itemID,
+		userID,
+	).Scan(&lockedID); err != nil {
+		return err
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		runCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		errCh <- mutate(runCtx)
+	}()
+
+	time.Sleep(100 * time.Millisecond)
+
+	if _, err := lockTx.ExecContext(ctx, `DELETE FROM items WHERE id = $1 AND user_id = $2`, itemID, userID); err != nil {
+		return err
+	}
+
+	if err := lockTx.Commit(); err != nil {
+		return err
+	}
+
+	return <-errCh
 }
 
 func TestGetSessionExpiredSessionReturnsUnauthorizedWhenCleanupFails(t *testing.T) {
