@@ -1,11 +1,11 @@
 package main
 
 import (
-	"fmt"
 	"io"
 	"os"
 
 	"github.com/avitamin/gopherspass/internal/buildinfo"
+	"github.com/avitamin/gopherspass/internal/client"
 )
 
 func main() {
@@ -13,28 +13,13 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		printUsage(stderr)
-		return 2
-	}
+	runner := client.NewCommandRunner(client.CommandRunnerConfig{
+		Stdin:     os.Stdin,
+		Stdout:    stdout,
+		Stderr:    stderr,
+		Version:   buildinfo.Version,
+		BuildDate: buildinfo.BuildDate,
+	})
 
-	switch args[0] {
-	case "version":
-		fmt.Fprint(stdout, buildinfo.Text())
-		return 0
-	case "help", "-h", "--help":
-		printUsage(stdout)
-		return 0
-	default:
-		fmt.Fprintf(stderr, "unknown command: %s\n", args[0])
-		printUsage(stderr)
-		return 2
-	}
-}
-
-func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: gopherspass <command>")
-	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "commands:")
-	fmt.Fprintln(w, "  version   print client version information")
+	return runner.Run(args)
 }
