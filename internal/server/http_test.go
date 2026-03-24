@@ -749,6 +749,112 @@ func TestIntegrationNewHandlerAuthFlow(t *testing.T) {
 	}
 }
 
+func TestIntegrationNewHandlerItemFlow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	store, err := OpenStore(ctx, createIsolatedTestDSN(t))
+	if err != nil {
+		t.Fatalf("OpenStore() error = %v", err)
+	}
+	defer store.Close()
+
+	httpServer := httptest.NewServer(NewHandler(store))
+	defer httpServer.Close()
+
+	registerRecorder := postRequest(t, httpServer.URL+"/api/v1/auth/register", domain.RegisterRequest{
+		Username: "alice",
+		Password: "correct horse battery staple",
+	}, "")
+	if registerRecorder.StatusCode != http.StatusCreated {
+		t.Fatalf("register status = %d, want %d", registerRecorder.StatusCode, http.StatusCreated)
+	}
+
+	loginRecorder := postRequest(t, httpServer.URL+"/api/v1/auth/login", domain.LoginRequest{
+		Username: "alice",
+		Password: "correct horse battery staple",
+	}, "")
+	if loginRecorder.StatusCode != http.StatusOK {
+		t.Fatalf("login status = %d, want %d", loginRecorder.StatusCode, http.StatusOK)
+	}
+
+	var loginResponse domain.LoginResponse
+	decodeHTTPResponseJSON(t, loginRecorder, &loginResponse)
+	if loginResponse.Token == "" {
+		t.Fatal("login token is empty")
+	}
+
+	createResponse := requestJSON(t, http.MethodPost, httpServer.URL+"/api/v1/items", domain.CreateItemRequest{
+		Type:       domain.ItemTypeText,
+		Ciphertext: "ciphertext-1",
+		Nonce:      "nonce-1",
+	}, loginResponse.Token)
+	if createResponse.StatusCode != http.StatusCreated {
+		t.Fatalf("create item status = %d, want %d", createResponse.StatusCode, http.StatusCreated)
+	}
+
+	var createdItem domain.CreateItemResponse
+	decodeHTTPResponseJSON(t, createResponse, &createdItem)
+	if createdItem.ID == "" {
+		t.Fatal("created item id is empty")
+	}
+	if createdItem.Version != 1 {
+		t.Fatalf("created item version = %d, want %d", createdItem.Version, 1)
+	}
+
+	listResponse := requestJSON(t, http.MethodGet, httpServer.URL+"/api/v1/items", nil, loginResponse.Token)
+	if listResponse.StatusCode != http.StatusOK {
+		t.Fatalf("list items status = %d, want %d", listResponse.StatusCode, http.StatusOK)
+	}
+
+	var listedItems domain.ListItemsResponse
+	decodeHTTPResponseJSON(t, listResponse, &listedItems)
+	if len(listedItems.Items) != 1 {
+		t.Fatalf("list items len = %d, want %d", len(listedItems.Items), 1)
+	}
+	if listedItems.Items[0].ID != createdItem.ID || listedItems.Items[0].Type != domain.ItemTypeText || listedItems.Items[0].Version != 1 {
+		t.Fatalf("list items response = %+v", listedItems.Items[0])
+	}
+
+	getResponse := requestJSON(t, http.MethodGet, httpServer.URL+"/api/v1/items/"+createdItem.ID, nil, loginResponse.Token)
+	if getResponse.StatusCode != http.StatusOK {
+		t.Fatalf("get item status = %d, want %d", getResponse.StatusCode, http.StatusOK)
+	}
+
+	var envelope domain.ItemEnvelope
+	decodeHTTPResponseJSON(t, getResponse, &envelope)
+	if envelope.ID != createdItem.ID || envelope.Type != domain.ItemTypeText || envelope.Ciphertext != "ciphertext-1" || envelope.Nonce != "nonce-1" || envelope.Version != 1 {
+		t.Fatalf("get item response = %+v", envelope)
+	}
+
+	updateResponse := requestJSON(t, http.MethodPut, httpServer.URL+"/api/v1/items/"+createdItem.ID, domain.UpdateItemRequest{
+		Type:       domain.ItemTypeText,
+		Ciphertext: "ciphertext-2",
+		Nonce:      "nonce-2",
+		Version:    createdItem.Version,
+	}, loginResponse.Token)
+	if updateResponse.StatusCode != http.StatusOK {
+		t.Fatalf("update item status = %d, want %d", updateResponse.StatusCode, http.StatusOK)
+	}
+
+	var updatedItem domain.UpdateItemResponse
+	decodeHTTPResponseJSON(t, updateResponse, &updatedItem)
+	if updatedItem.ID != createdItem.ID || updatedItem.Version != createdItem.Version+1 {
+		t.Fatalf("update item response = %+v", updatedItem)
+	}
+
+	staleDeleteResponse := requestJSON(t, http.MethodDelete, httpServer.URL+"/api/v1/items/"+createdItem.ID+"?version=1", nil, loginResponse.Token)
+	assertHTTPErrorResponse(t, staleDeleteResponse, http.StatusConflict, domain.ErrorCodeVersionConflict)
+
+	deleteResponse := requestJSON(t, http.MethodDelete, httpServer.URL+"/api/v1/items/"+createdItem.ID+"?version=2", nil, loginResponse.Token)
+	if deleteResponse.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete item status = %d, want %d", deleteResponse.StatusCode, http.StatusNoContent)
+	}
+
+	getMissingResponse := requestJSON(t, http.MethodGet, httpServer.URL+"/api/v1/items/"+createdItem.ID, nil, loginResponse.Token)
+	assertHTTPErrorResponse(t, getMissingResponse, http.StatusNotFound, domain.ErrorCodeNotFound)
+}
+
 func TestDecodeJSONRejectsMultipleObjects(t *testing.T) {
 	t.Parallel()
 
@@ -785,6 +891,12 @@ func assertIntegrationHealthz(t *testing.T, baseURL string) {
 func postRequest(t *testing.T, url string, payload any, token string) *http.Response {
 	t.Helper()
 
+	return requestJSON(t, http.MethodPost, url, payload, token)
+}
+
+func requestJSON(t *testing.T, method, url string, payload any, token string) *http.Response {
+	t.Helper()
+
 	var body io.Reader
 	if payload != nil {
 		encoded, err := json.Marshal(payload)
@@ -795,7 +907,7 @@ func postRequest(t *testing.T, url string, payload any, token string) *http.Resp
 		body = bytes.NewReader(encoded)
 	}
 
-	request, err := http.NewRequest(http.MethodPost, url, body)
+	request, err := http.NewRequest(method, url, body)
 	if err != nil {
 		t.Fatalf("http.NewRequest() error = %v", err)
 	}
@@ -813,6 +925,25 @@ func postRequest(t *testing.T, url string, payload any, token string) *http.Resp
 	}
 
 	return response
+}
+
+func assertHTTPErrorResponse(t *testing.T, response *http.Response, wantStatus int, wantCode string) {
+	t.Helper()
+
+	if response.StatusCode != wantStatus {
+		t.Fatalf("status = %d, want %d", response.StatusCode, wantStatus)
+	}
+
+	var payload domain.ErrorResponse
+	decodeHTTPResponseJSON(t, response, &payload)
+
+	if payload.Error != wantCode {
+		t.Fatalf("error code = %q, want %q", payload.Error, wantCode)
+	}
+
+	if payload.Message == "" {
+		t.Fatal("error message is empty")
+	}
 }
 
 func failingItemActions(t *testing.T) itemActions {
