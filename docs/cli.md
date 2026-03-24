@@ -26,10 +26,69 @@ CLI является основным пользовательским инте�
 
 ### Глобальные флаги
 
-- `--server <url>`: базовый URL сервера
+- `--server <url>`: базовый HTTPS URL сервера
 - `--timeout <duration>`: таймаут запроса
 - `--output <format>`: `text` или `json`
-- `--insecure`: отключение проверки TLS только для локальной разработки
+- `--insecure`: отключение проверки TLS-сертификата только для локальной разработки
+
+Примечания:
+- клиент принимает только `https://` base URL
+- для команд `list`, `get`, `add`, `update`, `delete`, `logout` по умолчанию используется сервер из активной локальной сессии
+- для команд `list`, `get`, `add`, `update`, `delete` флаг `--server` допустим только если совпадает с сервером в активной сессии
+- команда `logout` принимает `--server` без дополнительной проверки совпадения и отправляет текущий bearer token на указанный HTTPS host
+
+## Bootstrap-порядок
+
+### Базовый bootstrap на чистом checkout
+
+Этот сценарий воспроизводим средствами репозитория и покрывает:
+- локальный PostgreSQL
+- server binary
+- CLI usage/version
+- автоматизированные auth/item flows через `go test ./...`
+
+1. Поднимите PostgreSQL:
+
+```bash
+make dev-up
+make db-wait
+```
+
+2. Запустите сервер:
+
+```bash
+GOPHERSPASS_POSTGRES_DSN='postgres://postgres:postgres@127.0.0.1:5433/postgres?sslmode=disable' \
+GOPHERSPASS_SERVER_ADDR='127.0.0.1:18080' \
+go run ./cmd/gopherspass-server
+```
+
+3. Проверьте доступность server binary:
+
+```bash
+curl http://127.0.0.1:18080/healthz
+go run ./cmd/gopherspass-server help
+go run . help
+go run . version
+```
+
+Если `127.0.0.1:18080` уже занят, выберите любой свободный локальный адрес и используйте его последовательно в `GOPHERSPASS_SERVER_ADDR` и `curl`.
+
+4. Запустите автоматизированные acceptance checks:
+
+```bash
+go build ./...
+go test ./...
+go test ./... -cover
+```
+
+### Полный ручной CLI smoke flow
+
+Текущий CLI работает только с `https://` base URL. Репозиторий не содержит готовый reverse proxy или TLS-обертку для локального E2E smoke flow.
+
+Если у вас уже есть внешний HTTPS endpoint поверх локального server binary:
+- используйте его в `--server`
+- для self-signed сертификата добавьте `--insecure`
+- выполняйте `register`, `login`, `list`, `get`, `add`, `update`, `delete`, `logout` уже против этого HTTPS URL
 
 ## Команда версии
 
@@ -66,7 +125,8 @@ user registered
 Поведение:
 - безопасно запрашивает мастер-пароль
 - аутентифицируется на сервере
-- сохраняет токен сессии локально
+- сохраняет токен сессии локально в один файл `gopherspass/session.json` внутри пользовательского config directory
+- при новом успешном логине локальная сессия перезаписывается
 
 Успешный вывод:
 
@@ -79,6 +139,8 @@ login successful
 Поведение:
 - инвалидирует текущую сессию на сервере, если это возможно
 - удаляет локальный токен сессии
+- без `--server` использует URL из активной локальной сессии
+- c `--server` отправляет текущий bearer token на явно указанный HTTPS host без дополнительной проверки совпадения
 
 Успешный вывод:
 
@@ -189,11 +251,11 @@ version: 4
 update failed: version conflict
 ```
 
-### `gopherspass delete --id <id>`
+### `gopherspass delete --id <id> --version <version>`
 
 Поведение:
-- получает актуальную версию записи, если это необходимо
 - отправляет запрос удаления
+- требует актуальную `version`, чтобы сервер мог применить optimistic concurrency check
 - подтверждает успешное удаление
 
 Пример вывода:
@@ -276,7 +338,6 @@ item deleted
 CLI хранит:
 - токен сессии
 - URL сервера
-- при необходимости имя пользователя
 
 CLI не хранит:
 - мастер-пароль
@@ -313,7 +374,7 @@ CLI не хранит:
 - `gopherspass add card ...`
 - `gopherspass add file ...`
 - `gopherspass update --id <id> ...`
-- `gopherspass delete --id <id>`
+- `gopherspass delete --id <id> --version <version>`
 
 ## Явные ограничения MVP
 

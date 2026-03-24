@@ -23,9 +23,9 @@ help:
 		"  make db-reset           - recreate PostgreSQL volume from scratch" \
 		"  make fmt                - run gofmt on the repo" \
 		"  make build              - build all packages" \
-		"  make test               - run unit tests only" \
-		"  make test-unit          - run unit tests only" \
-		"  make test-integration   - start PostgreSQL and run integration tests"
+		"  make test               - run the full go test ./... suite" \
+		"  make test-unit          - currently same as make test (go test ./...)" \
+		"  make test-integration   - start PostgreSQL and rerun server integration tests"
 
 dev-up:
 	$(COMPOSE) up -d postgres
