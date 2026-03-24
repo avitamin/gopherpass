@@ -4,13 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
 )
-
-const defaultTestPostgresDSN = "postgres://postgres:postgres@127.0.0.1:5433/postgres?sslmode=disable"
 
 func TestApplyMigrationsRejectsNilDB(t *testing.T) {
 	t.Parallel()
@@ -247,49 +244,12 @@ func TestOpenStoreRejectsEmptyDSN(t *testing.T) {
 	}
 }
 
-func openIntegrationDB(t *testing.T) *sql.DB {
-	t.Helper()
-
-	dsn := os.Getenv("GOPHERSPASS_TEST_POSTGRES_DSN")
-	if dsn == "" {
-		dsn = defaultTestPostgresDSN
-	}
-
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatalf("sql.Open() error = %v", err)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		t.Fatalf("db.PingContext() error = %v", err)
-	}
-
-	return db
-}
-
 func resetIntegrationSchema(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
-
-	if err := dropProjectTables(ctx, db); err != nil {
-		t.Fatalf("dropProjectTables() error = %v", err)
-	}
 
 	if err := ApplyMigrations(ctx, db); err != nil {
 		t.Fatalf("ApplyMigrations() error = %v", err)
 	}
-}
-
-func dropProjectTables(ctx context.Context, db *sql.DB) error {
-	_, err := db.ExecContext(ctx, `
-DROP TABLE IF EXISTS items;
-DROP TABLE IF EXISTS sessions;
-DROP TABLE IF EXISTS users;
-`)
-	return err
 }
 
 func assertTableExists(t *testing.T, ctx context.Context, db *sql.DB, table string) {
