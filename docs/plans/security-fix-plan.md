@@ -1,202 +1,248 @@
-## Fix Plan
+## Security Fix Plan
+
+Этот документ задает минимальный контракт на исправление security findings.
+
+Правила чтения:
+- Каждый finding закрывается отдельно.
+- Обязательными считаются только секции `Required Fix`, `Tests`, `Acceptance Criteria` и `Security Gates`.
+- Секция `Out of Scope` нужна, чтобы не раздувать текущую итерацию.
+- Если критерий нельзя проверить тестом или явной ручной проверкой, finding не считается закрытым.
 
 ### Finding: H-01
 
 #### Root Cause
 - type: implementation bug
-- explanation: `logout` нарушает уже существующий invariant для authenticated flows: [`internal/client/auth_cmd.go:324`](/home/avi/GoProjects/gopherspass/internal/client/auth_cmd.go:324) позволяет подменить `session.ServerURL` через `--server`, но не применяет проверку same-origin, в отличие от [`internal/client/items_cmd.go:561`](/home/avi/GoProjects/gopherspass/internal/client/items_cmd.go:561). Дополнительно `401 unauthorized` считается приемлемым исходом, после чего локальная сессия удаляется.
+- explanation: `logout` позволяет переопределить `session.ServerURL` через `--server`, но не проверяет same-origin. В результате bearer token может уйти на чужой origin, а локальная сессия удаляется даже после `401 unauthorized`.
 
-#### Fix Strategy
-- minimal fix: запретить cross-host override для `logout`; считать успехом только `204 No Content` от сервера активной сессии.
-- long-term fix: убрать `--server` из `logout` при наличии локальной сессии и централизовать policy для всех authenticated CLI-команд.
+#### Required Fix
+- перед выполнением `logout` проверить override через `validateAuthenticatedServerOverride(session.ServerURL, flags.server)`
+- использовать для запроса только `session.ServerURL`
+- считать logout успешным только при `204 No Content`
+- при любой другой ошибке или mismatch не удалять локальную сессию
+
+#### Out of Scope
+- удаление `--server` из `logout`
+- рефакторинг всех authenticated CLI-команд
 
 #### Code Changes
-- file / component: [`internal/client/auth_cmd.go:324`](/home/avi/GoProjects/gopherspass/internal/client/auth_cmd.go:324)
-- change description: вызывать `validateAuthenticatedServerOverride(session.ServerURL, flags.server)` до создания API client; использовать только `session.ServerURL`.
-- secure pattern to apply: same-origin enforcement, fail-closed on host mismatch, explicit success contract on revoke endpoint.
+- [`internal/client/auth_cmd.go`](/home/avi/GoProjects/gopherspass/internal/client/auth_cmd.go): добавить same-origin validation и fail-closed поведение для revoke flow
+- [`internal/client/auth_cmd_test.go`](/home/avi/GoProjects/gopherspass/internal/client/auth_cmd_test.go): покрыть success и rejection cases
 
-#### Regression Protection
-- tests to add: `logout --server https://evil.example` не делает HTTP request и не удаляет локальную сессию.
-- tests to add: canonical same-origin override либо разрешен явно, либо запрещен явно и покрыт тестом.
-- tests to update: [`internal/client/auth_cmd_test.go`](/home/avi/GoProjects/gopherspass/internal/client/auth_cmd_test.go)
+#### Tests
+- `logout --server https://evil.example` не делает HTTP request и не удаляет локальную сессию
+- logout удаляет локальную сессию только после `204 No Content`
+- same-origin override либо явно разрешен, либо явно запрещен, и это поведение зафиксировано тестом
 
 #### Acceptance Criteria
-- bearer token не уходит на origin, отличный от `session.ServerURL`.
-- при mismatch локальная сессия сохраняется.
-- logout успешен только при `204`.
+- bearer token не отправляется на origin, отличный от `session.ServerURL`
+- при origin mismatch локальная сессия сохраняется
+- при ответе, отличном от `204`, локальная сессия сохраняется
 
 #### Security Gates
-- CI checks: unit test на cross-host rejection обязателен.
-- deployment blockers: merge blocked, если acceptance test на logout origin binding отсутствует или падает.
+- unit test на cross-host rejection обязателен
+- unit test на success contract `204 only` обязателен
 
 ### Finding: H-02
 
 #### Root Cause
 - type: design flaw
-- explanation: [`internal/client/items_cmd.go:640`](/home/avi/GoProjects/gopherspass/internal/client/items_cmd.go:640) использует salt, зависящий только от server URL. Поэтому одинаковый master password на одном сервере дает одинаковый item key у разных пользователей, хотя Argon2id в [`internal/crypto/password.go:52`](/home/avi/GoProjects/gopherspass/internal/crypto/password.go:52) сам по себе реализован корректно.
+- explanation: salt для derive item key зависит только от server URL. Поэтому два пользователя с одинаковым master password на одном сервере получают одинаковый item key.
 
-#### Fix Strategy
-- minimal fix: ввести случайный per-user `encryption_salt`, генерируемый при регистрации и возвращаемый клиенту после auth.
-- long-term fix: versioned security metadata и миграция KDF.
+#### Required Fix
+- ввести случайный per-user `encryption_salt`
+- генерировать `encryption_salt` при регистрации
+- хранить `encryption_salt` на сервере и возвращать клиенту после успешной register/login/auth проверки
+- использовать `encryption_salt` в derive key вместо server-only salt
+- fail-closed для неизвестной или неподдерживаемой encryption metadata version
+
+#### Out of Scope
+- полная миграция KDF
+- изменение алгоритма Argon2id
+- новая crypto abstraction
 
 #### Code Changes
-- file / component: [`migrations/001_init.sql`](/home/avi/GoProjects/gopherspass/migrations/001_init.sql)
-- change description: добавить `encryption_salt` в user metadata.
-- file / component: server auth/store/domain/client session flow
-- change description: генерировать, хранить, возвращать и использовать per-user salt при derive key.
-- secure pattern to apply: random per-user salt, domain-separated KDF, metadata versioning.
+- [`migrations/001_init.sql`](/home/avi/GoProjects/gopherspass/migrations/001_init.sql): добавить `encryption_salt`
+- server auth/store/domain flow: генерировать, хранить и возвращать encryption metadata
+- client session / key derivation flow: использовать per-user salt
+- [`internal/crypto/password.go`](/home/avi/GoProjects/gopherspass/internal/crypto/password.go): принимать salt как явный вход для derive key
 
-#### Regression Protection
-- tests to add: два пользователя с одинаковым паролем на одном сервере получают разные derived keys.
-- tests to add: один пользователь с тем же salt получает тот же key.
-- tests to add: login/register response содержит нужную encryption metadata.
-- tests to update: [`internal/crypto/password_test.go`](/home/avi/GoProjects/gopherspass/internal/crypto/password_test.go), [`internal/client/items_cmd_test.go`](/home/avi/GoProjects/gopherspass/internal/client/items_cmd_test.go), [`internal/server/store_test.go`](/home/avi/GoProjects/gopherspass/internal/server/store_test.go)
+#### Tests
+- два пользователя с одинаковым паролем на одном сервере получают разные derived keys
+- один и тот же пользователь с тем же salt получает тот же key
+- login/register response содержит ожидаемую encryption metadata
+- unsupported metadata version приводит к fail-closed поведению
 
 #### Acceptance Criteria
-- одинаковый пароль у разных пользователей не дает одинаковый item key.
-- `encryption_salt` всегда non-null, случайный и не логируется.
-- legacy/unsupported KDF version fail-closed.
+- одинаковый пароль у разных пользователей не приводит к одинаковому item key
+- `encryption_salt` всегда non-null и случайный
+- клиент не продолжает работу с неизвестной encryption metadata version
 
 #### Security Gates
-- CI checks: schema + integration tests на user-unique KDF.
-- deployment blockers: миграция и backfill `encryption_salt` применены до rollout.
+- schema tests обязательны
+- integration tests на user-unique key derivation обязательны
+- rollout должен учитывать миграцию и backfill, если схема применяется к существующим данным
 
 ### Finding: H-03
 
 #### Root Cause
 - type: missing control
-- explanation: [`cmd/gopherspass-server/main.go:101`](/home/avi/GoProjects/gopherspass/cmd/gopherspass-server/main.go:101) создает `http.Server` только с `Handler`, без timeout и header limits.
+- explanation: `http.Server` создается без timeout и header limits, что оставляет сервер без базовой transport-level защиты.
 
-#### Fix Strategy
-- minimal fix: задать `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`, `MaxHeaderBytes`.
-- long-term fix: вынести в env/config с безопасными дефолтами.
+#### Required Fix
+- задать `ReadHeaderTimeout`
+- задать `ReadTimeout`
+- задать `WriteTimeout`
+- задать `IdleTimeout`
+- задать `MaxHeaderBytes`
+
+#### Out of Scope
+- вынос этих параметров в env/config
+- динамическая настройка профилей
 
 #### Code Changes
-- file / component: [`cmd/gopherspass-server/main.go:101`](/home/avi/GoProjects/gopherspass/cmd/gopherspass-server/main.go:101)
-- change description: дополнить `http.Server` timeout/limit fields.
-- secure pattern to apply: explicit defensive transport limits.
+- [`cmd/gopherspass-server/main.go`](/home/avi/GoProjects/gopherspass/cmd/gopherspass-server/main.go): заполнить defensive поля `http.Server`
 
-#### Regression Protection
-- tests to add: server config имеет non-zero timeout values и bounded `MaxHeaderBytes`.
+#### Tests
+- тест подтверждает, что server config имеет non-zero timeout values
+- тест подтверждает, что `MaxHeaderBytes` задан явно
 
 #### Acceptance Criteria
-- `ReadHeaderTimeout` и `MaxHeaderBytes` заданы явно.
-- insecure zeroing либо запрещен, либо требует явного opt-out.
+- публичный `http.Server` не создается с нулевыми timeout fields
+- `MaxHeaderBytes` ограничен явным значением
 
 #### Security Gates
-- CI checks: test/lint, запрещающий публичный `http.Server` без timeout fields.
+- test или lint guard против `http.Server` без timeout fields обязателен
 
 ### Finding: H-04
 
 #### Root Cause
 - type: missing control
-- explanation: auth endpoints в [`internal/server/http.go:114`](/home/avi/GoProjects/gopherspass/internal/server/http.go:114) и [`internal/server/http.go:142`](/home/avi/GoProjects/gopherspass/internal/server/http.go:142) не имеют throttling, а [`internal/server/http.go:463`](/home/avi/GoProjects/gopherspass/internal/server/http.go:463) проверяет только non-empty password.
+- explanation: auth endpoints не ограничивают частоту запросов, а регистрация проверяет пароль только на non-empty value.
 
-#### Fix Strategy
-- minimal fix: rate limiting для `/register` и `/login` плюс минимальная password policy для registration.
-- long-term fix: per-IP + per-account throttling, backoff, auth audit logging.
+#### Required Fix
+- добавить rate limiting для `/register` и `/login`
+- добавить отдельную validation policy для registration password
+- сохранить uniform auth errors, чтобы ответы не раскрывали существование username
+
+#### Out of Scope
+- сложный adaptive throttling
+- полноценный audit log
+- password strength estimator
 
 #### Code Changes
-- file / component: [`internal/server/http.go`](/home/avi/GoProjects/gopherspass/internal/server/http.go)
-- change description: разделить validation для login/register, добавить limiter middleware.
-- secure pattern to apply: per-IP/per-account throttling, registration-specific password policy, uniform auth errors.
+- [`internal/server/http.go`](/home/avi/GoProjects/gopherspass/internal/server/http.go): разделить validation для login/register и добавить limiter middleware
+- [`internal/server/http_test.go`](/home/avi/GoProjects/gopherspass/internal/server/http_test.go): покрыть policy и throttling
 
-#### Regression Protection
-- tests to add: short/whitespace-only password rejected.
-- tests to add: excessive failed auth attempts получают `429` или эквивалентную защиту.
-- tests to update: [`internal/server/http_test.go`](/home/avi/GoProjects/gopherspass/internal/server/http_test.go)
+#### Tests
+- short password rejected on registration
+- whitespace-only password rejected on registration
+- repeated failed auth attempts получают `429` или эквивалентный throttling response
+- login/register responses не различаются по признаку существования username
 
 #### Acceptance Criteria
-- registration отклоняет пароль вне policy.
-- repeated failed attempts получают throttling/backoff.
-- responses не раскрывают существование username.
+- registration отклоняет пароль вне policy
+- repeated failed attempts получают throttling/backoff
+- auth responses не раскрывают существование username
 
 #### Security Gates
-- CI checks: handler tests на policy и throttling обязательны.
-- deployment blockers: rate limiting не может быть выключен в production profile.
+- handler tests на password policy обязательны
+- handler tests на throttling обязательны
+- production rollout не должен отключать rate limiting по умолчанию
 
 ### Finding: M-01
 
 #### Root Cause
 - type: design flaw
-- explanation: [`migrations/001_init.sql:9`](/home/avi/GoProjects/gopherspass/migrations/001_init.sql:9) хранит raw session token, а [`internal/server/store.go:189`](/home/avi/GoProjects/gopherspass/internal/server/store.go:189) и [`internal/server/store.go:232`](/home/avi/GoProjects/gopherspass/internal/server/store.go:232) работают с ним напрямую.
+- explanation: session token хранится в БД в raw виде и используется для lookup напрямую. Компрометация БД дает replayable bearer tokens.
 
-#### Fix Strategy
-- minimal fix: хранить только digest токена.
-- long-term fix: split-token или HMAC-based opaque token design.
+#### Required Fix
+- хранить в БД только digest токена
+- использовать digest для lookup и delete session
+- raw token возвращать клиенту только в момент создания session
+
+#### Out of Scope
+- split-token design
+- HMAC opaque token redesign
 
 #### Code Changes
-- file / component: schema + store session lifecycle
-- change description: заменить raw token persistence на digest lookup.
-- secure pattern to apply: store verifier, not bearer secret.
+- schema + session store lifecycle: заменить raw token persistence на digest lookup
 
-#### Regression Protection
-- tests to add: raw token не сохраняется в БД.
-- tests to add: get/delete session работают через digest lookup.
+#### Tests
+- raw token не сохраняется в БД
+- get session работает через digest lookup
+- delete session работает через digest lookup
 
 #### Acceptance Criteria
-- DB dump не содержит replayable bearer tokens.
-- login по-прежнему возвращает raw token клиенту один раз.
+- DB dump не содержит replayable bearer tokens
+- login по-прежнему возвращает raw token клиенту один раз
 
 #### Security Gates
-- CI checks: schema/store tests подтверждают отсутствие raw token persistence.
+- schema/store tests, подтверждающие отсутствие raw token persistence, обязательны
 
 ### Finding: M-02
 
 #### Root Cause
 - type: missing control
-- explanation: [`internal/client/api.go:300`](/home/avi/GoProjects/gopherspass/internal/client/api.go:300) безусловно включает `InsecureSkipVerify`, если передан `--insecure`.
+- explanation: `--insecure` безусловно включает `InsecureSkipVerify`, что позволяет тихо отключить проверку TLS.
 
-#### Fix Strategy
-- minimal fix: ограничить `--insecure` dev/test mode и требовать явный env opt-in.
-- long-term fix: `--ca-cert` или custom trust store вместо отключения verification.
+#### Required Fix
+- разрешать `--insecure` только при явном opt-in через env или другой согласованный guard
+- печатать явное предупреждение в stderr при каждом использовании insecure mode
+- не включать `InsecureSkipVerify` без прохождения policy gate
+
+#### Out of Scope
+- полноценный custom trust store
+- UX вокруг `--ca-cert`, если он не нужен для закрытия текущего риска
 
 #### Code Changes
-- file / component: client transport + CLI flag policy
-- change description: policy gate перед `InsecureSkipVerify`, warning в stderr, безопасная альтернатива через custom CA.
-- secure pattern to apply: explicit opt-in escape hatch, not silent downgrade.
+- client transport + CLI flag policy: добавить policy gate перед `InsecureSkipVerify`
 
-#### Regression Protection
-- tests to add: `--insecure` без opt-in отклоняется.
-- tests to add: с opt-in разрешается, но предупреждение печатается.
-- tests to update: existing `--insecure` tests.
+#### Tests
+- `--insecure` без opt-in отклоняется
+- `--insecure` с opt-in разрешается и печатает warning
+- существующие тесты на insecure mode обновлены под новый контракт
 
 #### Acceptance Criteria
-- production profile не позволяет тихо выключить TLS verification.
-- каждое использование insecure mode наблюдаемо.
+- insecure TLS mode нельзя включить молча
+- каждое использование insecure mode наблюдаемо
 
 #### Security Gates
-- CI checks: static guard против unconditional `InsecureSkipVerify = true`.
+- static или unit guard против unconditional `InsecureSkipVerify = true` обязателен
 
 ### Finding: M-03
 
 #### Root Cause
 - type: missing control
-- explanation: в репозитории нет видимых CI security controls для vuln scan, secret scan и dependency hygiene.
+- explanation: в репозитории нет обязательных CI security controls для vulnerability scan, secret scan и dependency hygiene.
 
-#### Fix Strategy
-- minimal fix: добавить CI jobs для `go test ./...`, `go vet ./...`, `govulncheck ./...`, secret scanning.
-- long-term fix: dependency automation, SBOM, provenance/signing.
+#### Required Fix
+- добавить CI jobs для `go test ./...`
+- добавить CI jobs для `go vet ./...`
+- добавить CI jobs для `govulncheck ./...`
+- добавить secret scanning
+- сделать эти проверки обязательными для merge
+
+#### Out of Scope
+- SBOM
+- provenance/signing
+- dependency bot automation
 
 #### Code Changes
-- file / component: CI config + docs
-- change description: required security workflows и release policy.
-- secure pattern to apply: fail-closed CI/CD gates.
+- CI config + docs: описать и включить required security workflows
 
-#### Regression Protection
-- tests to add: workflow validation и, при желании, `make security-check`.
+#### Tests
+- при наличии локальной обертки добавить `make security-check` или эквивалентную проверку workflow config
 
 #### Acceptance Criteria
-- PR нельзя merge без passing tests, vuln scan и secret scan.
-- high/critical vulnerability block build/deploy.
+- PR нельзя merge без passing tests, vuln scan и secret scan
+- high/critical vulnerability блокирует build или deploy по правилам CI
 
 #### Security Gates
-- PR: `go test ./...`, `go vet ./...`, `govulncheck ./...`, secret scan, dependency review.
-- build: migration tests, no raw token persistence, no unconditional `InsecureSkipVerify`, no public `http.Server` without timeouts.
-- deploy: DB backfill applied, prod rate limiting enabled, insecure TLS mode disallowed, no open high/critical vulns.
+- required PR checks: `go test ./...`, `go vet ./...`, `govulncheck ./...`, secret scan, dependency review
+- required build checks: no raw token persistence, no unconditional `InsecureSkipVerify`, no public `http.Server` without timeouts
 
-## Cross-Cutting Improvements
-- Ввести versioned security metadata для KDF/session/item flows.
+## Cross-Cutting Follow-Ups
 - Централизовать security policy для authenticated origin, TLS transport, auth validation и session handling.
-- Отдельным follow-up закрыть binding metadata к ciphertext: [`internal/crypto/envelope.go`](/home/avi/GoProjects/gopherspass/internal/crypto/envelope.go) сейчас использует AEAD без associated data, а [`internal/server/items.go`](/home/avi/GoProjects/gopherspass/internal/server/items.go) хранит metadata отдельно.
-- Обновлять `docs/api.md`, `docs/security.md` и ADR синхронно с кодом.
+- Ввести versioned security metadata для KDF/session/item flows там, где это реально влияет на compatibility.
+- Отдельно закрыть binding metadata к ciphertext: [`internal/crypto/envelope.go`](/home/avi/GoProjects/gopherspass/internal/crypto/envelope.go) использует AEAD без associated data, а [`internal/server/items.go`](/home/avi/GoProjects/gopherspass/internal/server/items.go) хранит metadata отдельно.
+- Обновлять [`docs/api.md`](/home/avi/GoProjects/gopherspass/docs/api.md), [`docs/security.md`](/home/avi/GoProjects/gopherspass/docs/security.md) и ADR синхронно с кодом, если текущий finding меняет контракт.

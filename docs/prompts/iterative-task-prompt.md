@@ -5,7 +5,7 @@
 
 Перед началом обязательно прочитай:
 - docs/plans/implementation-plan.md
-- docs/prompts/codex-execution-checklist.md
+- docs/prompts/iterative-execution-checklist.md
 - docs/api.md
 - docs/security.md
 - docs/data-model.md
@@ -19,7 +19,7 @@
 - Выполняй только одну задачу за итерацию.
 - Не переходи к следующей Task ID, пока текущая не завершена и не подтверждена.
 - Используй docs/plans/implementation-plan.md как обязательный контракт.
-- Используй docs/prompts/codex-execution-checklist.md как operational guardrails.
+- Используй docs/prompts/iterative-execution-checklist.md как operational guardrails.
 
 Текущая задача:
 - Выполни только Task ID: <УКАЖИ_TASK_ID>

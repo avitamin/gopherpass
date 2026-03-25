@@ -7,7 +7,7 @@
 
 Контекст для review:
 - docs/plans/implementation-plan.md
-- docs/prompts/codex-execution-checklist.md
+- docs/prompts/iterative-execution-checklist.md
 - docs/api.md
 - docs/security.md
 - docs/data-model.md
