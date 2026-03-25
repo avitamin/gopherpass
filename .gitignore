@@ -15,3 +15,4 @@ coverage.out
 
 # Local environment overrides
 .env
+.vscode/
