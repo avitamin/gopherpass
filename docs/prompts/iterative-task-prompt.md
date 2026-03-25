@@ -4,7 +4,7 @@
 Ты работаешь в репозитории Gopherspass.
 
 Перед началом обязательно прочитай:
-- docs/implementation-plan.md
+- docs/plans/implementation-plan.md
 - docs/prompts/codex-execution-checklist.md
 - docs/api.md
 - docs/security.md
@@ -18,14 +18,14 @@
 Режим работы:
 - Выполняй только одну задачу за итерацию.
 - Не переходи к следующей Task ID, пока текущая не завершена и не подтверждена.
-- Используй docs/implementation-plan.md как обязательный контракт.
+- Используй docs/plans/implementation-plan.md как обязательный контракт.
 - Используй docs/prompts/codex-execution-checklist.md как operational guardrails.
 
 Текущая задача:
 - Выполни только Task ID: <УКАЖИ_TASK_ID>
 
 Требования:
-1. Сначала найди в docs/implementation-plan.md секции:
+1. Сначала найди в docs/plans/implementation-plan.md секции:
    - Task ID: <УКАЖИ_TASK_ID>
    - Instruction <УКАЖИ_TASK_ID>
 2. Реализуй только то, что требуется для этой задачи.

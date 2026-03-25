@@ -4,9 +4,9 @@
 Ты работаешь в репозитории Gopherspass.
 
 Перед началом обязательно прочитай:
-- docs/security-fix-plan.md
+- docs/plans/security-fix-plan.md
 - docs/security-review.md
-- docs/implementation-plan.md
+- docs/plans/implementation-plan.md
 - docs/prompts/codex-execution-checklist.md
 - docs/api.md
 - docs/security.md
@@ -20,15 +20,15 @@
 Режим работы:
 - Выполняй только один security finding за итерацию.
 - Не переходи к следующему Finding ID, пока текущий не завершен, не проверен и не подтвержден.
-- Используй docs/security-fix-plan.md как основной контракт для root cause, fix strategy, acceptance criteria и security gates.
-- Используй docs/implementation-plan.md как архитектурный и продуктовый контракт, который нельзя нарушать без явного согласования.
+- Используй docs/plans/security-fix-plan.md как основной контракт для root cause, fix strategy, acceptance criteria и security gates.
+- Используй docs/plans/implementation-plan.md как архитектурный и продуктовый контракт, который нельзя нарушать без явного согласования.
 - Используй docs/prompts/codex-execution-checklist.md как operational guardrails.
 
 Текущая задача:
 - Выполни только Finding ID: <УКАЖИ_FINDING_ID>
 
 Требования:
-1. Сначала найди в docs/security-fix-plan.md секции:
+1. Сначала найди в docs/plans/security-fix-plan.md секции:
    - Finding: <УКАЖИ_FINDING_ID>
    - Root Cause
    - Fix Strategy
@@ -37,7 +37,7 @@
    - Acceptance Criteria
    - Security Gates
 2. Затем найди и проверь связанные контракты в:
-   - docs/implementation-plan.md
+   - docs/plans/implementation-plan.md
    - docs/api.md
    - docs/security.md
    - docs/data-model.md
@@ -78,7 +78,7 @@
    - какие файлы планируешь изменить
 2. Затем внеси изменения в код.
 3. Затем выполни только релевантные проверки для этого finding.
-4. Затем сверяй результат с acceptance criteria из docs/security-fix-plan.md.
+4. Затем сверяй результат с acceptance criteria из docs/plans/security-fix-plan.md.
 5. В конце дай отчет в формате:
 
 - Finding ID:

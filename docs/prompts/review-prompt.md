@@ -6,7 +6,7 @@
 Пиши review и все выводы на русском языке.
 
 Контекст для review:
-- docs/implementation-plan.md
+- docs/plans/implementation-plan.md
 - docs/prompts/codex-execution-checklist.md
 - docs/api.md
 - docs/security.md
@@ -32,7 +32,7 @@
 - Если видишь проблему, опиши ее как finding и предложи направление исправления на уровне intent, а не готового implementation patch.
 
 Инструкция по review:
-1. Сначала найди в docs/implementation-plan.md:
+1. Сначала найди в docs/plans/implementation-plan.md:
    - Task ID: <УКАЖИ_TASK_ID>
    - Instruction <УКАЖИ_TASK_ID>
    - связанные acceptance criteria и constraints
