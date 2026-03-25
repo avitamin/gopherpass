@@ -76,10 +76,16 @@ go run . version
 4. Запустите автоматизированные acceptance checks:
 
 ```bash
-go build ./...
+make build
+./bin/gopherspass version
+./bin/gopherspass-server version
 go test ./...
 go test ./... -cover
 ```
+
+`make build` собирает два бинарника в `bin/`:
+- `./bin/gopherspass`
+- `./bin/gopherspass-server`
 
 ### Полный ручной CLI smoke flow
 
@@ -101,8 +107,8 @@ go test ./... -cover
 Пример вывода:
 
 ```text
-version: 1.0.0
-build_date: 2026-03-23T10:00:00Z
+version: dev
+build_date: 2026-03-24T10:00:00Z
 ```
 
 ## Команды аутентификации

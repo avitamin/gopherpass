@@ -2,6 +2,11 @@ SHELL := /bin/bash
 
 COMPOSE ?= docker compose
 GO ?= go
+BIN_DIR ?= bin
+GO_BUILD_CACHE ?= $(CURDIR)/.cache/go-build
+GO_MOD_CACHE ?= $(CURDIR)/.cache/go-mod
+VERSION ?= dev
+BUILD_DATE ?= $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
 
 POSTGRES_DB ?= postgres
 POSTGRES_USER ?= postgres
@@ -22,7 +27,7 @@ help:
 		"  make db-wait            - wait until PostgreSQL is healthy" \
 		"  make db-reset           - recreate PostgreSQL volume from scratch" \
 		"  make fmt                - run gofmt on the repo" \
-		"  make build              - build all packages" \
+		"  make build              - build CLI and server binaries into $(BIN_DIR)/" \
 		"  make test               - run the full go test ./... suite" \
 		"  make test-unit          - currently same as make test (go test ./...)" \
 		"  make test-integration   - start PostgreSQL and rerun server integration tests"
@@ -53,7 +58,15 @@ fmt:
 	$(GO) fmt ./...
 
 build:
-	$(GO) build ./...
+	@mkdir -p "$(BIN_DIR)" "$(GO_BUILD_CACHE)" "$(GO_MOD_CACHE)"
+	GOCACHE="$(GO_BUILD_CACHE)" GOMODCACHE="$(GO_MOD_CACHE)" $(GO) build -ldflags "\
+		-X github.com/avitamin/gopherspass/internal/buildinfo.Version=$(VERSION) \
+		-X github.com/avitamin/gopherspass/internal/buildinfo.BuildDate=$(BUILD_DATE)" \
+		-o "$(BIN_DIR)/gopherspass" .
+	GOCACHE="$(GO_BUILD_CACHE)" GOMODCACHE="$(GO_MOD_CACHE)" $(GO) build -ldflags "\
+		-X github.com/avitamin/gopherspass/internal/buildinfo.Version=$(VERSION) \
+		-X github.com/avitamin/gopherspass/internal/buildinfo.BuildDate=$(BUILD_DATE)" \
+		-o "$(BIN_DIR)/gopherspass-server" ./cmd/gopherspass-server
 
 test: test-unit
 

@@ -64,7 +64,7 @@ Gate checks:
 - Gate 2: Contract integrity
   review должен подтвердить, что не нарушены `docs/api.md`, `docs/security.md`, `docs/data-model.md` и ADR-0001..0005.
 - Gate 3: Build and tests
-  review должен проверить, есть ли evidence, что `go test ./...` проходит успешно для итогового состояния задачи.
+  review должен проверить, есть ли evidence, что `make build` успешно собирает CLI и server binaries, а `go test ./...` проходит успешно для итогового состояния задачи.
 - Gate 4: Coverage
   review должен проверить, есть ли evidence, что покрытие не ниже целевого уровня проекта и не ниже 70 процентов для MVP.
 - Gate 5: Task-complete testing
@@ -78,7 +78,7 @@ Gate checks:
 
 Fail-closed правило:
 - Если по любому из gate checks нет достаточного evidence, review не имеет права ставить `approve`.
-- Если нет подтверждения для `go test ./...`, статуса затронутых тестов или покрытия, итоговый вердикт должен быть `request changes`.
+- Если нет подтверждения для `make build`, `go test ./...`, статуса затронутых тестов или покрытия, итоговый вердикт должен быть `request changes`.
 - Отсутствие данных о проверках трактуется как непрохождение review, а не как нейтральное состояние.
 - Review должен явно отделять `не проверено` от `проверено и прошло`.
 

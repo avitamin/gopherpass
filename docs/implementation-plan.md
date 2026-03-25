@@ -1,6 +1,7 @@
 # Deterministic Implementation Plan for ADR-0001
 
 ## 1. Context
+
 - Бизнес-цель: реализовать MVP Gopherspass как клиент-серверный менеджер секретов с единым репозиторием, двумя бинарями и безопасным хранением данных.
 - Техническая проблема: перевести ADR модульного монолита в пошаговую реализацию без расползания пакетов, без лишних абстракций и без нарушения уже задокументированных API, security и data-model контрактов.
 - Ограничения: один Go-модуль; два бинаря; HTTP/JSON под `/api/v1`; PostgreSQL как единственное серверное хранилище MVP; клиентское шифрование; bearer session token; минимальные зависимости; без offline vault и sync engine.
@@ -12,6 +13,7 @@
 ## 2. Decision Breakdown
 
 ### Домены
+
 - Bootstrap и runtime composition
 - Shared domain contracts
 - Crypto и session security
@@ -21,6 +23,7 @@
 - Testing и документация
 
 ### Технические области
+
 - API
 - Data
 - UI
@@ -28,6 +31,7 @@
 - Integration
 
 ### Тип изменений
+
 - feature
 - migration
 
@@ -36,6 +40,7 @@
 ## 3. Impact Analysis
 
 ### Затронутые компоненты
+
 - `main.go`: преобразование из временного hello-world в CLI entrypoint.
 - `cmd/gopherspass-server`: новый серверный бинарь.
 - `internal/buildinfo`: общие build metadata для CLI.
@@ -47,10 +52,12 @@
 - `docs/*`: синхронизация реализации с уже принятыми спецификациями.
 
 ### Зависимости
+
 - внутренние: `buildinfo` -> `client`; `domain` -> `client` и `server`; `crypto` -> `client` и `server`; `server` -> PostgreSQL schema.
 - внешние: Go stdlib; PostgreSQL driver; `golang.org/x/crypto/argon2`; `golang.org/x/crypto/chacha20poly1305`.
 
 ### Риски
+
 - риск: расхождение HTTP-контрактов с `docs/api.md`
   mitigation: зафиксировать DTO и handler-status codes до написания CLI.
 - риск: сервер начнет принимать или логировать plaintext
@@ -63,22 +70,27 @@
   mitigation: не вводить repository/service interfaces и не добавлять третий бинарь.
 
 ### Обратная совместимость
+
 - стратегия: считать `docs/api.md`, `docs/security.md`, `docs/data-model.md` и ADR-0001..0005 публичным контрактом MVP; новые изменения реализовывать без изменения URL, error shape, item type enum и семантики `version`.
 
 ---
 
 ## 4. High-Level Plan
 
-### Epic 1:
+### Epic 1
+
 - Feature: собрать каркас модульного монолита с двумя бинарями, shared contracts и build metadata.
 
-### Epic 2:
+### Epic 2
+
 - Feature: реализовать security foundation: Argon2id, session lifecycle, PostgreSQL schema и auth API.
 
-### Epic 3:
+### Epic 3
+
 - Feature: реализовать CRUD encrypted items с optimistic concurrency и owner-scoped access.
 
-### Epic 4:
+### Epic 4
+
 - Feature: реализовать CLI-клиент, локальное хранение session token, команды управления элементами и тестовое покрытие.
 
 ---
@@ -86,6 +98,7 @@
 ## 5. Atomic Tasks
 
 ### Task ID: T1
+
 - Goal: разделить entrypoint CLI и сервера, добавить build info.
 - Input: `main.go`, ADR-0001, `docs/cli.md`.
 - Output: CLI entrypoint, server entrypoint, shared build metadata.
@@ -99,14 +112,15 @@
   - серверный entrypoint существует отдельным бинарем в `cmd/gopherspass-server`
   - build metadata доступны CLI-команде `version`
 - Required tests:
-  - smoke-check `go build ./...`
+  - smoke-check `make build`
 - Verification:
-  - `go build ./...`
+  - `make build`
 - Reject if:
   - CLI и сервер остаются в одном entrypoint
   - build info нельзя вывести из CLI
 
 ### Task ID: T2
+
 - Goal: определить общие domain- и transport-типы для auth, items и errors.
 - Input: `docs/api.md`, `docs/data-model.md`, `docs/security.md`.
 - Output: компилируемый пакет `internal/domain` с DTO и error codes.
@@ -128,6 +142,7 @@
   - DTO дублируются между клиентом и сервером без причины
 
 ### Task ID: T3
+
 - Goal: реализовать серверное хеширование пароля и клиентский вывод ключа на базе Argon2id.
 - Input: security requirements, domain auth models.
 - Output: функции hash/verify password и derive encryption key.
@@ -151,6 +166,7 @@
   - отсутствует негативный тест на неверный пароль
 
 ### Task ID: T4
+
 - Goal: реализовать envelope-шифрование payload через XChaCha20-Poly1305.
 - Input: item payload models, derived key, nonce rules.
 - Output: encrypt/decrypt helpers и unit tests round-trip.
@@ -174,6 +190,7 @@
   - crypto helper привязывается к конкретному item payload schema
 
 ### Task ID: T5
+
 - Goal: добавить начальную PostgreSQL-схему и код ее применения.
 - Input: data model, storage ADR.
 - Output: bootstrap migration для `users`, `sessions`, `items` и индексов.
@@ -196,6 +213,7 @@
   - отсутствуют таблицы или индексы, требуемые data model
 
 ### Task ID: T6
+
 - Goal: реализовать server-side auth persistence и session lifecycle.
 - Input: schema, domain auth types, crypto password helpers.
 - Output: регистрация пользователя, логин, lookup session, logout, TTL.
@@ -219,6 +237,7 @@
   - logout не инвалидирует токен
 
 ### Task ID: T7
+
 - Goal: реализовать HTTP endpoints `GET /healthz` и `/api/v1/auth/*`.
 - Input: auth store, error contract, transport DTO.
 - Output: рабочие handlers register/login/logout и единый JSON error response.
@@ -241,6 +260,7 @@
   - error responses имеют несовместимую форму
 
 ### Task ID: T8
+
 - Goal: реализовать persistence для encrypted items с owner scoping и version checks.
 - Input: item DTO, schema, concurrency ADR.
 - Output: storage methods create/list/get/update/delete.
@@ -264,6 +284,7 @@
   - пользователь может читать или менять чужой item
 
 ### Task ID: T9
+
 - Goal: реализовать auth middleware и HTTP endpoints `/api/v1/items*`.
 - Input: item store, session lookup, error contract.
 - Output: handlers create/list/get/update/delete для envelope-данных.
@@ -287,6 +308,7 @@
   - list возвращает поля вне safe summary
 
 ### Task ID: T10
+
 - Goal: реализовать CLI API client и локальное хранение session token.
 - Input: HTTP contract, auth semantics, CLI spec.
 - Output: HTTP client wrapper, session file read/write/delete, config path resolution.
@@ -309,6 +331,7 @@
   - файл сессии не удаляется при logout
 
 ### Task ID: T11
+
 - Goal: реализовать CLI-команды `version`, `register`, `login`, `logout`.
 - Input: build info, API client, session storage.
 - Output: рабочий auth command flow и предсказуемый текстовый/JSON вывод.
@@ -326,12 +349,13 @@
   - CLI tests на `login` и `logout` с проверкой session storage
 - Verification:
   - `go test ./internal/client`
-  - `go build ./...`
+  - `make build`
 - Reject if:
   - используется внешний CLI framework
   - `login` не сохраняет сессию или `logout` не удаляет ее локально
 
 ### Task ID: T12
+
 - Goal: реализовать CLI-команды `list`, `get`, `add`, `update`, `delete`.
 - Input: API client, crypto envelope, item payload schemas, CLI spec.
 - Output: полная item-оркестрация с локальным encrypt/decrypt и обработкой `version_conflict`.
@@ -355,6 +379,7 @@
   - хотя бы один обязательный item type не поддержан
 
 ### Task ID: T13
+
 - Goal: покрыть unit- и integration-тестами security, auth и item flows.
 - Input: crypto package, HTTP handlers, PostgreSQL schema.
 - Output: unit tests, handler tests, PostgreSQL integration tests на critical paths.
@@ -379,6 +404,7 @@
   - покрытие ниже 70 процентов для MVP
 
 ### Task ID: T14
+
 - Goal: синхронизировать документацию и финальные acceptance checks.
 - Input: реализованный код, existing docs.
 - Output: обновленные docs, команды проверки, покрытие не ниже целевого.
@@ -406,6 +432,7 @@
 ## 6. Codex Instructions
 
 ### Instruction T1
+
 1. Найти `main.go`.
 2. Изменить: заменить временный `Hello, gopherspass!` на CLI-dispatch и вызов `version`.
 3. Добавить: `cmd/gopherspass-server/main.go` и `internal/buildinfo/buildinfo.go`.
@@ -415,9 +442,11 @@
    - нет дублирования
 
 Формат результата:
+
 - patch / diff / конкретные изменения
 
 ### Instruction T2
+
 1. Найти `docs/api.md` и `docs/data-model.md`.
 2. Изменить: ввести единый пакет типов в `internal/domain/auth.go`, `internal/domain/item.go`, `internal/domain/errors.go`.
 3. Добавить: константы item types, error codes, request/response DTO для auth и items.
@@ -427,9 +456,11 @@
    - нет дублирования
 
 Формат результата:
+
 - patch / diff / конкретные изменения
 
 ### Instruction T3
+
 1. Найти будущий crypto package в `internal/crypto/password.go`.
 2. Изменить: реализовать `HashPassword`, `VerifyPassword`, `DeriveKey`.
 3. Добавить: `internal/crypto/password_test.go` с тестами на hash/verify и детерминированный KDF.
@@ -439,9 +470,11 @@
    - нет дублирования
 
 Формат результата:
+
 - patch / diff / конкретные изменения
 
 ### Instruction T4
+
 1. Найти `internal/crypto/envelope.go`.
 2. Изменить: реализовать AEAD encrypt/decrypt, random nonce generation и base64-safe helpers.
 3. Добавить: `internal/crypto/envelope_test.go`.
@@ -451,9 +484,11 @@
    - нет дублирования
 
 Формат результата:
+
 - patch / diff / конкретные изменения
 
 ### Instruction T5
+
 1. Найти или создать миграции в `migrations/001_init.sql`.
 2. Изменить: описать таблицы `users`, `sessions`, `items`, уникальность `username`, индексы по `token` и `(user_id, id)`.
 3. Добавить: минимальный migration runner в `internal/server/store.go` или отдельный helper рядом.
@@ -463,9 +498,11 @@
    - нет дублирования
 
 Формат результата:
+
 - patch / diff / конкретные изменения
 
 ### Instruction T6
+
 1. Найти `internal/server/store.go` и `internal/server/auth.go`.
 2. Изменить: добавить SQL-операции `CreateUser`, `AuthenticateUser`, `CreateSession`, `GetSession`, `DeleteSession`.
 3. Добавить: генерацию opaque token и фиксированный session TTL.
@@ -475,9 +512,11 @@
    - нет дублирования
 
 Формат результата:
+
 - patch / diff / конкретные изменения
 
 ### Instruction T7
+
 1. Найти `internal/server/http.go` и `internal/server/auth.go`.
 2. Изменить: реализовать router для `/healthz`, `/api/v1/auth/register`, `/api/v1/auth/login`, `/api/v1/auth/logout`.
 3. Добавить: единый encoder для success/error JSON и request validation.
@@ -487,9 +526,11 @@
    - нет дублирования
 
 Формат результата:
+
 - patch / diff / конкретные изменения
 
 ### Instruction T8
+
 1. Найти `internal/server/items.go`.
 2. Изменить: реализовать SQL CRUD для items с owner scope и `version` checks.
 3. Добавить: возврат `version_conflict` при stale update/delete и физическое удаление для MVP.
@@ -499,9 +540,11 @@
    - нет дублирования
 
 Формат результата:
+
 - patch / diff / конкретные изменения
 
 ### Instruction T9
+
 1. Найти `internal/server/http.go` и `internal/server/items.go`.
 2. Изменить: добавить bearer auth middleware и handlers для `POST/GET/PUT/DELETE /api/v1/items`.
 3. Добавить: разбор query `version` для delete и path param `{id}` для get/update/delete.
@@ -511,9 +554,11 @@
    - нет дублирования
 
 Формат результата:
+
 - patch / diff / конкретные изменения
 
 ### Instruction T10
+
 1. Найти `internal/client/api.go` и `internal/client/session.go`.
 2. Изменить: реализовать HTTP client с base URL, timeout, optional insecure TLS и bearer token injection.
 3. Добавить: session file format, config-dir path resolution, delete-on-logout.
@@ -523,9 +568,11 @@
    - нет дублирования
 
 Формат результата:
+
 - patch / diff / конкретные изменения
 
 ### Instruction T11
+
 1. Найти `main.go` и `internal/client/auth_cmd.go`.
 2. Изменить: реализовать `version`, `register`, `login`, `logout` через стандартный `flag`.
 3. Добавить: безопасный ввод пароля и текстовый/JSON output mode.
@@ -535,9 +582,11 @@
    - нет дублирования
 
 Формат результата:
+
 - patch / diff / конкретные изменения
 
 ### Instruction T12
+
 1. Найти `internal/client/items_cmd.go` и `internal/client/format.go`.
 2. Изменить: реализовать `list`, `get`, `add`, `update`, `delete` для `login-password`, `text`, `card`, `file`.
 3. Добавить: payload builders, local encrypt/decrypt flow и mapping `file -> binary`, `login-password -> login_password`.
@@ -547,9 +596,11 @@
    - нет дублирования
 
 Формат результата:
+
 - patch / diff / конкретные изменения
 
 ### Instruction T13
+
 1. Найти тестовые файлы рядом с пакетами `crypto`, `server`, `client`.
 2. Изменить: добавить unit tests для crypto и handler tests через `httptest`.
 3. Добавить: PostgreSQL integration tests для register/login/logout, create/get/update/delete item, version conflict.
@@ -559,9 +610,11 @@
    - нет дублирования
 
 Формат результата:
+
 - patch / diff / конкретные изменения
 
 ### Instruction T14
+
 1. Найти `docs/cli.md`, `docs/api.md`, `docs/security.md`.
 2. Изменить: обновить документацию по фактическим именам файлов, командам запуска и тестовым командам.
 3. Добавить: короткий раздел с bootstrap-порядком запуска сервера и CLI.
@@ -571,6 +624,7 @@
    - нет дублирования
 
 Формат результата:
+
 - patch / diff / конкретные изменения
 
 ---
@@ -578,11 +632,13 @@
 ## 7. Validation
 
 ### Тесты
+
 - unit: `go test ./internal/crypto ./internal/domain ./internal/client`
 - integration: `go test ./internal/server -run Integration` на PostgreSQL test database; `go test ./... -cover`
 
 ### Acceptance Criteria
-- [ ] `go build ./...` собирает CLI и server без дополнительных бинарей
+
+- [ ] `make build` собирает `./bin/gopherspass` и `./bin/gopherspass-server`
 - [ ] сервер поднимает `GET /healthz` и `POST /api/v1/auth/*`
 - [ ] регистрация, логин и logout работают по documented status codes
 - [ ] сервер хранит только envelope-поля и метаданные, без plaintext payload
@@ -596,6 +652,7 @@
 - [ ] тестовое покрытие не ниже целевого уровня проекта и не ниже 70 процентов для MVP
 
 ### Definition of Done
+
 - код компилируется
 - все тесты проходят
 - тестовое покрытие соответствует acceptance criteria
@@ -606,12 +663,14 @@
 ## 8. Migration (если применимо)
 
 ### Шаги
+
 1. Создать пустую PostgreSQL database для окружения MVP.
 2. Применить bootstrap migration `001_init.sql`.
 3. Запустить server binary с DSN и проверить `GET /healthz`.
 4. Выполнить smoke flow: `register -> login -> add -> list -> get -> update -> delete -> logout`.
 
 ### Rollback
+
 - стратегия отката: откатывать коммиты в обратном порядке T14 -> T1; если окружение disposable и данных нет, удалить таблицы `sessions`, `items`, `users`; если данные уже есть, не удалять схему, а откатить только бинарь до совместимой версии без изменения публичного API.
 
 ---

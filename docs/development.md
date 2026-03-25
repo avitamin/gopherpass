@@ -37,10 +37,14 @@ go run . version
 5. Запускайте проверки:
 
 ```bash
-go build ./...
+make build
+./bin/gopherspass version
+./bin/gopherspass-server version
 go test ./...
 go test ./... -cover
 ```
+
+`make build` складывает локальные артефакты в `bin/` и использует локальные Go caches внутри репозитория, поэтому цель не зависит от глобальных `~/.cache/go-build` и `~/go/pkg/mod`.
 
 При необходимости можно отдельно принудительно перезапустить серверные integration checks без кэша:
 
@@ -55,6 +59,7 @@ make test-integration
 - `make dev-up` поднимает PostgreSQL 16 в Docker.
 - `make dev-down` останавливает локальное окружение.
 - `make db-reset` пересоздаёт volume БД с нуля.
+- `make build` собирает `./bin/gopherspass` и `./bin/gopherspass-server`.
 - `make test` в текущем Makefile вызывает `go test ./...`, то есть запускает весь доступный набор тестов.
 - `make test-unit` в текущем Makefile также вызывает `go test ./...`.
 - `make test-integration` поднимает Postgres и запускает серверные интеграционные тесты из `./internal/server`.
