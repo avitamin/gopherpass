@@ -10,7 +10,7 @@
 
 ## Stop Conditions
 - Остановиться и пересогласовать работу, если реализация требует изменить `/api/v1`.
-- Остановиться и пересогласовать работу, если PostgreSQL-схема требует breaking change в `docs/data-model.md`.
+- Остановиться и пересогласовать работу, если PostgreSQL-схема требует breaking change в `docs/architecture/data-model.md`.
 - Остановиться и пересогласовать работу, если для CLI требуется внешний framework.
 
 ## Done Checks
@@ -18,9 +18,9 @@
 - `go test ./...`
 - все добавленные и затронутые тесты проходят
 - покрытие тестами не ниже 70% для MVP
-- auth flow соответствует `docs/api.md`
-- item flow соответствует `docs/api.md`
-- security behavior соответствует `docs/security.md`
+- auth flow соответствует `docs/contracts/api-v1.md`
+- item flow соответствует `docs/contracts/api-v1.md`
+- security behavior соответствует `docs/architecture/security-model.md`
 - concurrency behavior соответствует ADR-0005
 
 ## Post-Implementation Flow

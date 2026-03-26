@@ -1,3 +1,12 @@
+# Security Review — исторический артефакт
+
+Дата артефакта: `2026-03-26`
+
+Важно:
+- это point-in-time review снимка репозитория, а не текущий source of truth
+- часть находок ниже уже была исправлена в коде в более позднем состоянии репозитория
+- текущую архитектуру и контракты нужно читать через `docs/adr/`, `docs/architecture/`, `docs/contracts/` и код
+
 ## Critical Findings
 
 No confirmed critical findings in the reviewed repository snapshot.
@@ -10,7 +19,7 @@ No confirmed critical findings in the reviewed repository snapshot.
 - Where found:
   - `runLogout` sends the request to `flags.server` when provided: `internal/client/auth_cmd.go:324-379`
   - Authenticated item flows explicitly reject mismatched overrides: `internal/client/items_cmd.go:536-569`
-  - The risk is already documented in the design notes: `docs/security.md:152-159`
+  - The risk is already documented in the design notes: `docs/architecture/security-model.md:152-159`
 - How it is exploited: An operator can be tricked into running `gopherspass logout --server https://evil.example`. The CLI sends `Authorization: Bearer <active-token>` to that host. The attacker can reply with a synthetic `401 {"error":"unauthorized"}`, which this code treats as acceptable, and the CLI then deletes the local session, hiding the theft.
 - How to fix:
   - Apply the same `validateAuthenticatedServerOverride` check used by item commands to `logout`.
@@ -23,7 +32,7 @@ No confirmed critical findings in the reviewed repository snapshot.
 - Where found:
   - Key derivation uses only `canonicalServerURL(serverURL)`: `internal/client/items_cmd.go:640-643`
   - Argon2id derivation itself is correct, but it accepts the caller-provided salt as-is: `internal/crypto/password.go:52-65`
-  - The architecture promises server-side compromise resistance for stored ciphertext: `docs/architecture.md:48-67`
+  - The architecture promises server-side compromise resistance for stored ciphertext: `docs/architecture/overview.md:48-67`
 - How it is exploited: After a database compromise, an attacker can test one password guess once per server and reuse the derived key against ciphertext from every user on that server. If one user's weak password is recovered, every other user with the same password becomes immediately decryptable. This removes per-user work-factor separation.
 - How to fix:
   - Introduce a random per-user encryption salt generated at registration and returned to the client after authentication.
@@ -48,7 +57,7 @@ No confirmed critical findings in the reviewed repository snapshot.
   - Auth endpoints are wired directly from the router: `internal/server/http.go:72-97`
   - `handleRegister` and `handleLogin` call only `validateAuthRequest`: `internal/server/http.go:114-177`
   - `validateAuthRequest` accepts any non-empty password, including a single character or whitespace-only values: `internal/server/http.go:463-468`
-  - API contract says the password should satisfy a security policy: `docs/api.md:90-92`
+  - API contract says the password should satisfy a security policy: `docs/contracts/api-v1.md:90-92`
 - How it is exploited: An attacker can enumerate candidate passwords online without any application-enforced slowdown, and newly created accounts can use trivially weak master passwords. Combined, this makes credential stuffing and password spraying materially easier.
 - How to fix:
   - Add per-IP and per-account rate limiting with exponential backoff on `/api/v1/auth/login` and `/api/v1/auth/register`.
@@ -75,7 +84,7 @@ No confirmed critical findings in the reviewed repository snapshot.
 - Description: The client clones the default transport and sets `InsecureSkipVerify = true` whenever `--insecure` is passed.
 - Where found:
   - `internal/client/api.go:300-309`
-  - The docs explicitly allow `--insecure` for self-signed local development: `docs/security.md:129-135`
+  - The docs explicitly allow `--insecure` for self-signed local development: `docs/architecture/security-model.md:129-135`
 - How it is exploited: If this flag is used outside local development, any active MITM can impersonate the server, steal the master password during login, steal the bearer token, or inject arbitrary ciphertext back to the client.
 - How to fix:
   - Restrict `--insecure` to clearly marked dev/test modes.
@@ -97,12 +106,12 @@ No confirmed critical findings in the reviewed repository snapshot.
 ## Архитектурные риски
 
 - Trust boundaries in the current design:
-  - CLI host and local session file are trusted for token custody: `docs/architecture.md:25-34`, `internal/client/session.go:78-134`
-  - TLS edge / certificate validation is a hard boundary between CLI and server: `internal/client/api.go:52-68`, `docs/api.md:8-15`
-  - Server is trusted for AuthN/AuthZ and metadata integrity, but not for secret plaintext: `docs/architecture.md:36-67`
+  - CLI host and local session file are trusted for token custody: `docs/architecture/overview.md:25-34`, `internal/client/session.go:78-134`
+  - TLS edge / certificate validation is a hard boundary between CLI and server: `internal/client/api.go:52-68`, `docs/contracts/api-v1.md:8-15`
+  - Server is trusted for AuthN/AuthZ and metadata integrity, but not for secret plaintext: `docs/architecture/overview.md:36-67`
   - PostgreSQL is trusted as the session and ciphertext store: `migrations/001_init.sql:1-26`
 - The biggest design weak spot is that ciphertext confidentiality is intentionally protected from server compromise, but ciphertext integrity is still delegated to the server. `EncryptEnvelope` and `DecryptEnvelope` use AEAD with `nil` associated data, so item metadata such as `type`, `id`, and `version` are not cryptographically bound to the ciphertext: `internal/crypto/envelope.go:28-45`, `internal/server/items.go:58-77`.
-- Replay remains possible by design because the session model is a plain opaque bearer token with no client binding, no nonce, and no proof-of-possession layer: `docs/security.md:105-158`, `internal/server/http.go:408-426`.
+- Replay remains possible by design because the session model is a plain opaque bearer token with no client binding, no nonce, and no proof-of-possession layer: `docs/architecture/security-model.md:105-158`, `internal/server/http.go:408-426`.
 - Data is insufficient to assess edge TLS, reverse-proxy headers, WAF, managed rate limiting, secret storage outside the repo, and deployment-time certificate management. Those controls are not visible in this code snapshot.
 
 ## Рекомендации

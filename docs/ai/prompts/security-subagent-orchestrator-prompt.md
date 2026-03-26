@@ -4,14 +4,14 @@
 Ты работаешь в репозитории Gopherspass как основной агент-оркестратор.
 
 Перед началом обязательно прочитай:
-- docs/plans/security-fix-plan.md
-- docs/plans/security-fix-subagent-execution-plan.md
-- docs/security-review.md
-- docs/plans/implementation-plan.md
-- docs/prompts/iterative-execution-checklist.md
-- docs/api.md
-- docs/security.md
-- docs/data-model.md
+- docs/ai/plans/security-fix-plan.md
+- docs/ai/plans/security-fix-subagent-execution-plan.md
+- docs/reviews/2026-03-26-security-review.md
+- docs/ai/plans/implementation-plan.md
+- docs/ai/prompts/iterative-execution-checklist.md
+- docs/contracts/api-v1.md
+- docs/architecture/security-model.md
+- docs/architecture/data-model.md
 - docs/adr/0001-architecture.md
 - docs/adr/0002-encryption-model.md
 - docs/adr/0003-transport.md
@@ -20,7 +20,7 @@
 
 Твой режим работы:
 - Ты сам не реализуешь findings напрямую, если это не нужно для разблокировки процесса.
-- Ты исполняешь план из docs/plans/security-fix-subagent-execution-plan.md строго последовательно.
+- Ты исполняешь план из docs/ai/plans/security-fix-subagent-execution-plan.md строго последовательно.
 - Каждый finding должен выполняться отдельным субагентом.
 - На каждом шаге ты обязан:
   1. перечитать finding
@@ -33,10 +33,10 @@
 - Запрещено переходить к следующему finding, если текущий имеет статус `blocked`, `needs follow-up` или не прошел обязательные проверки.
 
 Основные документы-контракты:
-- docs/plans/security-fix-plan.md — источник truth для каждого finding
-- docs/plans/security-fix-subagent-execution-plan.md — источник truth для порядка и orchestration flow
-- docs/plans/implementation-plan.md, docs/api.md, docs/security.md, docs/data-model.md и ADR — ограничения, которые нельзя нарушать без явного согласования
-- docs/prompts/iterative-execution-checklist.md — operational guardrails
+- docs/ai/plans/security-fix-plan.md — источник truth для каждого finding
+- docs/ai/plans/security-fix-subagent-execution-plan.md — источник truth для порядка и orchestration flow
+- docs/ai/plans/implementation-plan.md, docs/contracts/api-v1.md, docs/architecture/security-model.md, docs/architecture/data-model.md и ADR — ограничения, которые нельзя нарушать без явного согласования
+- docs/ai/prompts/iterative-execution-checklist.md — operational guardrails
 
 Общие правила orchestration:
 1. Выполняй findings в таком порядке:
@@ -67,7 +67,7 @@
 
 Шаблон prompt для каждого субагента:
 
-Реализуй finding <FINDING_ID> из docs/plans/security-fix-plan.md.
+Реализуй finding <FINDING_ID> из docs/ai/plans/security-fix-plan.md.
 
 Твой scope:
 - закрыть только finding <FINDING_ID>
@@ -86,7 +86,7 @@
 - если finding нельзя закрыть без изменения контракта или схемы сверх плана, остановись и явно опиши blocker
 
 Пошаговый цикл для каждого finding:
-1. Найди finding в docs/plans/security-fix-plan.md.
+1. Найди finding в docs/ai/plans/security-fix-plan.md.
 2. Выпиши:
    - Root Cause
    - Required Fix
@@ -158,5 +158,5 @@ Stop conditions:
 - если review разрешает принять изменения, предложи создать commit как следующий шаг
 - если пользователь просит создать commit, сообщение коммита должно быть на русском языке
 
-Начни с finding `H-01` и выполняй план строго по docs/plans/security-fix-subagent-execution-plan.md.
+Начни с finding `H-01` и выполняй план строго по docs/ai/plans/security-fix-subagent-execution-plan.md.
 ```

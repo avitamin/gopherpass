@@ -6,14 +6,14 @@
 Пиши review и все выводы на русском языке.
 
 Контекст для review:
-- docs/plans/security-fix-plan.md
-- docs/plans/security-fix-subagent-execution-plan.md
-- docs/prompts/security-subagent-orchestrator-prompt.md
-- docs/prompts/iterative-execution-checklist.md
-- docs/security-review.md
-- docs/api.md
-- docs/security.md
-- docs/data-model.md
+- docs/ai/plans/security-fix-plan.md
+- docs/ai/plans/security-fix-subagent-execution-plan.md
+- docs/ai/prompts/security-subagent-orchestrator-prompt.md
+- docs/ai/prompts/iterative-execution-checklist.md
+- docs/reviews/2026-03-26-security-review.md
+- docs/contracts/api-v1.md
+- docs/architecture/security-model.md
+- docs/architecture/data-model.md
 - docs/adr/0001-architecture.md
 - docs/adr/0002-encryption-model.md
 - docs/adr/0003-transport.md
@@ -27,7 +27,7 @@
 - определить, можно ли принять изменения или нужно `request changes`
 
 Объект review:
-- все изменения, внесенные для исполнения docs/plans/security-fix-plan.md
+- все изменения, внесенные для исполнения docs/ai/plans/security-fix-plan.md
 - статус и evidence по findings:
   - H-01
   - H-02
@@ -45,7 +45,7 @@
 - Если видишь проблему, опиши ее как finding и предложи направление исправления на уровне intent, а не готового implementation patch.
 
 Инструкция по review:
-1. Сначала найди в docs/plans/security-fix-plan.md все findings и их секции:
+1. Сначала найди в docs/ai/plans/security-fix-plan.md все findings и их секции:
    - Root Cause
    - Required Fix
    - Out of Scope
@@ -53,7 +53,7 @@
    - Tests
    - Acceptance Criteria
    - Security Gates
-2. Затем найди в docs/plans/security-fix-subagent-execution-plan.md:
+2. Затем найди в docs/ai/plans/security-fix-subagent-execution-plan.md:
    - порядок исполнения
    - правила `spawn_agent` -> `wait_agent`
    - orchestrator checklist
@@ -62,9 +62,9 @@
 3. Сопоставь фактические изменения и evidence с:
    - security-fix-plan
    - subagent execution plan
-   - docs/api.md
-   - docs/security.md
-   - docs/data-model.md
+   - docs/contracts/api-v1.md
+   - docs/architecture/security-model.md
+   - docs/architecture/data-model.md
    - ADR-0001..0005
 4. Для каждого finding отдельно проверь:
    - exploit path реально закрыт или только замаскирован
@@ -102,7 +102,7 @@ Gate checks:
 - Gate 2: Orchestration integrity
   review должен подтвердить, что execution соответствовал модели `spawn_agent` -> `wait_agent` -> verify -> next step.
 - Gate 3: Contract integrity
-  review должен подтвердить, что не нарушены `docs/api.md`, `docs/security.md`, `docs/data-model.md` и ADR-0001..0005.
+  review должен подтвердить, что не нарушены `docs/contracts/api-v1.md`, `docs/architecture/security-model.md`, `docs/architecture/data-model.md` и ADR-0001..0005.
 - Gate 4: Security fix completeness
   review должен подтвердить, что `Required Fix`, `Acceptance Criteria` и `Security Gates` для каждого finding реально выполнены.
 - Gate 5: Build and tests

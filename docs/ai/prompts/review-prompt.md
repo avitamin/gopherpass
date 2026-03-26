@@ -6,11 +6,11 @@
 Пиши review и все выводы на русском языке.
 
 Контекст для review:
-- docs/plans/implementation-plan.md
-- docs/prompts/iterative-execution-checklist.md
-- docs/api.md
-- docs/security.md
-- docs/data-model.md
+- docs/ai/plans/implementation-plan.md
+- docs/ai/prompts/iterative-execution-checklist.md
+- docs/contracts/api-v1.md
+- docs/architecture/security-model.md
+- docs/architecture/data-model.md
 - docs/adr/0001-architecture.md
 - docs/adr/0002-encryption-model.md
 - docs/adr/0003-transport.md
@@ -32,7 +32,7 @@
 - Если видишь проблему, опиши ее как finding и предложи направление исправления на уровне intent, а не готового implementation patch.
 
 Инструкция по review:
-1. Сначала найди в docs/plans/implementation-plan.md:
+1. Сначала найди в docs/ai/plans/implementation-plan.md:
    - Task ID: <УКАЖИ_TASK_ID>
    - Instruction <УКАЖИ_TASK_ID>
    - связанные acceptance criteria и constraints
@@ -43,9 +43,9 @@
    - Constraints
    - Codex Instructions
 3. Проверь отдельно:
-   - соответствие docs/api.md
-   - соответствие docs/security.md
-   - соответствие docs/data-model.md
+   - соответствие docs/contracts/api-v1.md
+   - соответствие docs/architecture/security-model.md
+   - соответствие docs/architecture/data-model.md
    - соответствие ADR-0001..0005
 4. Особое внимание удели:
    - breaking changes
@@ -62,7 +62,7 @@ Gate checks:
 - Gate 1: Task scope
   review должен подтвердить, что изменения соответствуют только целевой Task ID и не уезжают в следующую задачу без необходимости.
 - Gate 2: Contract integrity
-  review должен подтвердить, что не нарушены `docs/api.md`, `docs/security.md`, `docs/data-model.md` и ADR-0001..0005.
+  review должен подтвердить, что не нарушены `docs/contracts/api-v1.md`, `docs/architecture/security-model.md`, `docs/architecture/data-model.md` и ADR-0001..0005.
 - Gate 3: Build and tests
   review должен проверить, есть ли evidence, что `make build` успешно собирает CLI и server binaries, а `go test ./...` проходит успешно для итогового состояния задачи.
 - Gate 4: Coverage

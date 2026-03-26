@@ -1,6 +1,6 @@
 # Implementation Sequence
 
-Этот документ задает рекомендуемый порядок выполнения задач из `docs/plans/implementation-plan.md`.
+Этот документ задает рекомендуемый порядок выполнения задач из `docs/ai/plans/implementation-plan.md`.
 
 ## Order of Execution
 1. T1: разделить entrypoints и добавить build info.

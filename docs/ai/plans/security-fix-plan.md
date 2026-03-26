@@ -245,4 +245,4 @@
 - Централизовать security policy для authenticated origin, TLS transport, auth validation и session handling.
 - Ввести versioned security metadata для KDF/session/item flows там, где это реально влияет на compatibility.
 - Отдельно закрыть binding metadata к ciphertext: [`internal/crypto/envelope.go`](/home/avi/GoProjects/gopherspass/internal/crypto/envelope.go) использует AEAD без associated data, а [`internal/server/items.go`](/home/avi/GoProjects/gopherspass/internal/server/items.go) хранит metadata отдельно.
-- Обновлять [`docs/api.md`](/home/avi/GoProjects/gopherspass/docs/api.md), [`docs/security.md`](/home/avi/GoProjects/gopherspass/docs/security.md) и ADR синхронно с кодом, если текущий finding меняет контракт.
+- Обновлять [`docs/contracts/api-v1.md`](/home/avi/GoProjects/gopherspass/docs/contracts/api-v1.md), [`docs/architecture/security-model.md`](/home/avi/GoProjects/gopherspass/docs/architecture/security-model.md) и ADR синхронно с кодом, если текущий finding меняет контракт.

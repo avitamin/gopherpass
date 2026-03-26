@@ -1,5 +1,15 @@
 # API Gopherspass v1
 
+## Статус документа
+
+Это человекочитаемый HTTP-контракт для разработчиков и AI-агентов.
+
+Канонический source of truth:
+- JSON shape: `internal/domain`
+- handler behavior и status codes: `internal/server/http.go`, `internal/server/http_test.go`
+
+Если этот документ расходится с кодом и тестами, сначала исправляется документ в той же задаче.
+
 ## Обзор
 
 API v1 предоставляет аутентификацию и хранение зашифрованных пользовательских элементов для CLI-клиента Gopherspass.

@@ -1,5 +1,14 @@
 # Локальная разработка
 
+## Статус документа
+
+Это runbook для локальной разработки.
+
+Канонический source of truth:
+- цели сборки и тестов: `Makefile`
+- server runtime env vars: `go run ./cmd/gopherspass-server help`
+- CLI команды и глобальные флаги: `go run . help`
+
 ## Требования
 
 - Go 1.25+
@@ -55,6 +64,8 @@ make test-integration
 6. Полный ручной CLI smoke flow требует внешнего HTTPS endpoint поверх локального server binary. Репозиторий не содержит готовый reverse proxy или TLS-обертку для этого сценария. Если такой endpoint уже есть, используйте его в `--server`; для self-signed сертификатов добавьте `--insecure` и `GOPHERSPASS_ALLOW_INSECURE_TLS=1`.
 
 ## Что делает Makefile
+
+Ниже перечислены наиболее важные цели, но при расхождении приоритет у самого `Makefile`.
 
 - `make dev-up` поднимает PostgreSQL 16 в Docker.
 - `make dev-down` останавливает локальное окружение.

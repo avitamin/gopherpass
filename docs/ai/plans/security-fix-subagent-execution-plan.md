@@ -1,6 +1,6 @@
 # Security Fix Subagent Execution Plan
 
-Этот документ задает порядок исполнения [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/plans/security-fix-plan.md) в режиме "один finding за раз".
+Этот документ задает порядок исполнения [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/ai/plans/security-fix-plan.md) в режиме "один finding за раз".
 
 Цель плана:
 - для каждого finding запускать отдельного субагента
@@ -18,7 +18,7 @@
 - Если субагент упирается в блокер, основной агент не запускает следующий finding, а сначала снимает блокер или эскалирует решение пользователю.
 
 ### Базовый цикл на каждый шаг
-1. Открыть соответствующий finding в [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/plans/security-fix-plan.md).
+1. Открыть соответствующий finding в [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/ai/plans/security-fix-plan.md).
 2. Сформировать для субагента точный scope:
    - только текущий finding
    - только перечисленные `Code Changes`
@@ -39,7 +39,7 @@
 Использовать для каждого шага следующий шаблон:
 
 ```text
-Реализуй finding <ID> из docs/plans/security-fix-plan.md.
+Реализуй finding <ID> из docs/ai/plans/security-fix-plan.md.
 
 Твой scope:
 - закрыть только finding <ID>
@@ -61,7 +61,7 @@
 ## Sequential Finding Plan
 
 ### Step 1: H-01 logout same-origin enforcement
-- Source: [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/plans/security-fix-plan.md)
+- Source: [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/ai/plans/security-fix-plan.md)
 - Scope:
   - `internal/client/auth_cmd.go`
   - `internal/client/auth_cmd_test.go`
@@ -78,7 +78,7 @@
   - finding `H-01` считается закрытым
 
 ### Step 2: H-02 per-user encryption salt
-- Source: [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/plans/security-fix-plan.md)
+- Source: [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/ai/plans/security-fix-plan.md)
 - Scope:
   - `migrations/001_init.sql`
   - server auth/store/domain flow
@@ -98,7 +98,7 @@
   - finding `H-02` считается закрытым
 
 ### Step 3: H-03 defensive server timeouts
-- Source: [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/plans/security-fix-plan.md)
+- Source: [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/ai/plans/security-fix-plan.md)
 - Scope:
   - `cmd/gopherspass-server/main.go`
 - Spawn:
@@ -113,7 +113,7 @@
   - finding `H-03` считается закрытым
 
 ### Step 4: H-04 auth throttling and registration password policy
-- Source: [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/plans/security-fix-plan.md)
+- Source: [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/ai/plans/security-fix-plan.md)
 - Scope:
   - `internal/server/http.go`
   - `internal/server/http_test.go`
@@ -131,7 +131,7 @@
   - finding `H-04` считается закрытым
 
 ### Step 5: M-01 session token digest persistence
-- Source: [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/plans/security-fix-plan.md)
+- Source: [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/ai/plans/security-fix-plan.md)
 - Scope:
   - schema + session store lifecycle
 - Spawn:
@@ -147,7 +147,7 @@
   - finding `M-01` считается закрытым
 
 ### Step 6: M-02 gated insecure TLS mode
-- Source: [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/plans/security-fix-plan.md)
+- Source: [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/ai/plans/security-fix-plan.md)
 - Scope:
   - client transport + CLI flag policy
 - Spawn:
@@ -162,7 +162,7 @@
   - finding `M-02` считается закрытым
 
 ### Step 7: M-03 mandatory CI security controls
-- Source: [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/plans/security-fix-plan.md)
+- Source: [`security-fix-plan.md`](/home/avi/GoProjects/gopherspass/docs/ai/plans/security-fix-plan.md)
 - Scope:
   - CI config
   - docs for required workflows

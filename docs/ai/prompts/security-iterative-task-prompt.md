@@ -4,13 +4,13 @@
 Ты работаешь в репозитории Gopherspass.
 
 Перед началом прочитай:
-- docs/plans/security-fix-plan.md
-- docs/security-review.md
-- docs/plans/implementation-plan.md
-- docs/prompts/iterative-execution-checklist.md
-- docs/api.md
-- docs/security.md
-- docs/data-model.md
+- docs/ai/plans/security-fix-plan.md
+- docs/reviews/2026-03-26-security-review.md
+- docs/ai/plans/implementation-plan.md
+- docs/ai/prompts/iterative-execution-checklist.md
+- docs/contracts/api-v1.md
+- docs/architecture/security-model.md
+- docs/architecture/data-model.md
 - docs/adr/0001-architecture.md
 - docs/adr/0002-encryption-model.md
 - docs/adr/0003-transport.md
@@ -20,14 +20,14 @@
 Режим работы:
 - Выполняй только один Finding ID за итерацию.
 - Не переходи к следующему finding, пока текущий не закрыт или не признан blocked.
-- docs/plans/security-fix-plan.md — основной контракт для текущего finding.
-- docs/plans/implementation-plan.md, docs/api.md, docs/security.md, docs/data-model.md и ADR — ограничения, которые нельзя нарушать без явного согласования.
-- docs/prompts/iterative-execution-checklist.md — operational guardrails.
+- docs/ai/plans/security-fix-plan.md — основной контракт для текущего finding.
+- docs/ai/plans/implementation-plan.md, docs/contracts/api-v1.md, docs/architecture/security-model.md, docs/architecture/data-model.md и ADR — ограничения, которые нельзя нарушать без явного согласования.
+- docs/ai/prompts/iterative-execution-checklist.md — operational guardrails.
 
 Текущая задача:
 - Выполни только Finding ID: <УКАЖИ_FINDING_ID>
 
-Сначала найди в docs/plans/security-fix-plan.md секции для этого finding:
+Сначала найди в docs/ai/plans/security-fix-plan.md секции для этого finding:
 - Root Cause
 - Required Fix
 - Out of Scope
@@ -37,10 +37,10 @@
 - Security Gates
 
 Затем проверь связанные контракты в:
-- docs/plans/implementation-plan.md
-- docs/api.md
-- docs/security.md
-- docs/data-model.md
+- docs/ai/plans/implementation-plan.md
+- docs/contracts/api-v1.md
+- docs/architecture/security-model.md
+- docs/architecture/data-model.md
 - docs/adr/0001-architecture.md
 - docs/adr/0002-encryption-model.md
 - docs/adr/0003-transport.md
@@ -53,7 +53,7 @@
 3. Не переходи к соседним findings, даже если они связаны.
 4. Предпочитай изменение существующих компонентов вместо создания новых.
 5. Не добавляй новые слои, интерфейсы, ORM, CLI framework, offline vault, refresh tokens, sync engine или лишние security abstractions.
-6. Не нарушай контракты из docs/api.md, docs/security.md, docs/data-model.md и ADR.
+6. Не нарушай контракты из docs/contracts/api-v1.md, docs/architecture/security-model.md, docs/architecture/data-model.md и ADR.
 7. Для текущего finding обязательно добавь или обнови tests из секции `Tests`.
 8. Для critical и high findings должен быть явный regression test, который воспроизводит exploit path или доказывает его недоступность.
 9. Все добавленные и затронутые тесты должны проходить без skip и без игнорирования ошибок.

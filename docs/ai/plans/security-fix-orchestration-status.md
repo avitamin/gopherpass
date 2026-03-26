@@ -1,5 +1,10 @@
 # Security Fix Orchestration Status
 
+Historical note:
+- this file is kept in `docs/ai/` for agent workflow traceability
+- it is not a product source of truth
+- current repository snapshot does not contain committed `.github/workflows/security.yml` or `internal/ci/security_workflow_test.go`
+
 This artifact records the completed sequential orchestration for `security-fix-plan.md` and `security-fix-subagent-execution-plan.md`.
 
 Scope note:
@@ -30,12 +35,12 @@ Each step followed the same pattern:
 | Finding | Status | Primary files | Verification checks | Gates |
 | --- | --- | --- | --- | --- |
 | `H-01` | `done` | `internal/client/auth_cmd.go`, `internal/client/auth_cmd_test.go` | `go test ./internal/client` | acceptance and security gates passed |
-| `H-02` | `done` | `migrations/001_init.sql`, `migrations/002_users_encryption_salt.sql`, `migrations/embed.go`, `internal/server/store.go`, `internal/server/store_test.go`, `docs/security.md` | `go test ./internal/server -run 'TestIntegrationApplyMigrationsBackfillsLegacyUsersEncryptionSalt|TestIntegrationApplyMigrations|TestIntegrationAuthRegisterLogin'` | schema and integration gates passed |
+| `H-02` | `done` | `migrations/001_init.sql`, `migrations/002_users_encryption_salt.sql`, `migrations/embed.go`, `internal/server/store.go`, `internal/server/store_test.go`, `docs/architecture/security-model.md` | `go test ./internal/server -run 'TestIntegrationApplyMigrationsBackfillsLegacyUsersEncryptionSalt|TestIntegrationApplyMigrations|TestIntegrationAuthRegisterLogin'` | schema and integration gates passed |
 | `H-03` | `done` | `cmd/gopherspass-server/main.go`, `cmd/gopherspass-server/main_test.go` | `go test ./cmd/gopherspass-server` | timeout and header-limit gates passed |
-| `H-04` | `done` | `internal/server/http.go`, `internal/server/http_test.go`, `docs/api.md` | `go test ./internal/server` | password policy and throttling gates passed |
-| `M-01` | `done` | `internal/server/store.go`, `internal/server/store_test.go`, `docs/security.md` | `go test ./internal/server -run 'TestIntegrationApplyMigrationsBackfillsLegacySessionTokens|TestIntegrationSessionTokensPersistAsDigests|TestIntegrationApplyMigrations|TestIntegrationAuthRegisterLogin'`; `go test ./internal/server` | digest persistence and rollout gates passed |
-| `M-02` | `done` | `internal/client/api.go`, `internal/client/auth_cmd.go`, `internal/client/api_test.go`, `internal/client/auth_cmd_test.go`, `internal/client/items_cmd_test.go`, `internal/client/test_helpers_test.go`, `docs/api.md`, `docs/security.md`, `docs/cli.md`, `docs/development.md` | `go test ./internal/client` | insecure TLS policy gate passed |
-| `M-03` | `done` | `.github/workflows/security.yml`, `Makefile`, `internal/ci/security_workflow_test.go`, `docs/security.md`, `docs/development.md` | `make security-check`; `git diff --check` | CI security controls gate passed |
+| `H-04` | `done` | `internal/server/http.go`, `internal/server/http_test.go`, `docs/contracts/api-v1.md` | `go test ./internal/server` | password policy and throttling gates passed |
+| `M-01` | `done` | `internal/server/store.go`, `internal/server/store_test.go`, `docs/architecture/security-model.md` | `go test ./internal/server -run 'TestIntegrationApplyMigrationsBackfillsLegacySessionTokens|TestIntegrationSessionTokensPersistAsDigests|TestIntegrationApplyMigrations|TestIntegrationAuthRegisterLogin'`; `go test ./internal/server` | digest persistence and rollout gates passed |
+| `M-02` | `done` | `internal/client/api.go`, `internal/client/auth_cmd.go`, `internal/client/api_test.go`, `internal/client/auth_cmd_test.go`, `internal/client/items_cmd_test.go`, `internal/client/test_helpers_test.go`, `docs/contracts/api-v1.md`, `docs/architecture/security-model.md`, `docs/contracts/cli-usage.md`, `docs/runbooks/local-development.md` | `go test ./internal/client` | insecure TLS policy gate passed |
+| `M-03` | `historical` | `Makefile`, `docs/architecture/security-model.md`, `docs/runbooks/local-development.md` | `make security-check`; `git diff --check` | historical AI artifact; current committed repo snapshot does not include the workflow/test files cited in the original note |
 
 ## ORCH-01 Closeout
 
@@ -50,4 +55,3 @@ Evidence captured:
 Limitations:
 - This artifact summarizes the already completed orchestration and does not replay raw `spawn_agent` or `wait_agent` transport events.
 - The underlying evidence lives in the preserved subagent reports and verification commands from the completed session.
-

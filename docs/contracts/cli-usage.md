@@ -1,5 +1,16 @@
 # Спецификация CLI Gopherspass
 
+## Статус документа
+
+Это человекочитаемый CLI-контракт для разработчиков и AI-агентов.
+
+Канонический source of truth:
+- команда `gopherspass help`
+- пакет `internal/client`
+- CLI-тесты в `internal/client/*_test.go`
+
+Документ описывает поведение и инварианты, но не должен становиться вторым независимым источником истины по всем флагам и строкам вывода.
+
 ## Цель
 
 CLI является основным пользовательским интерфейсом Gopherspass в MVP.
@@ -39,6 +50,8 @@ CLI является основным пользовательским инте�
 - команда `logout` успешна только при ответе `204 No Content` от активного сервера
 
 ## Bootstrap-порядок
+
+Подробный локальный bootstrap и команды разработки находятся в [`../runbooks/local-development.md`](/home/avi/GoProjects/gopherspass/docs/runbooks/local-development.md).
 
 ### Базовый bootstrap на чистом checkout
 
