@@ -2,7 +2,6 @@ package client
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -130,7 +129,7 @@ func (r *CommandRunner) runGet(args []string, defaults commonFlags) int {
 		return r.fail(flags.output, r.mapCommandError(err))
 	}
 
-	item, cliErr := decryptItemWithPassword(session.ServerURL, envelope, password)
+	item, cliErr := decryptItemWithPassword(session.EncryptionMetadata, envelope, password)
 	if cliErr != nil {
 		return r.fail(flags.output, *cliErr)
 	}
@@ -165,7 +164,7 @@ func (r *CommandRunner) runAdd(args []string, defaults commonFlags) int {
 		return r.fail(flags.output, *cliErr)
 	}
 
-	ciphertext, nonce, cliErr := encryptItemPayload(session.ServerURL, password, payloadBytes)
+	ciphertext, nonce, cliErr := encryptItemPayload(session.EncryptionMetadata, password, payloadBytes)
 	if cliErr != nil {
 		return r.fail(flags.output, *cliErr)
 	}
@@ -235,7 +234,7 @@ func (r *CommandRunner) runUpdate(args []string, defaults commonFlags) int {
 		return r.fail(flags.output, r.mapCommandError(err))
 	}
 
-	item, cliErr := decryptItemWithPassword(session.ServerURL, envelope, password)
+	item, cliErr := decryptItemWithPassword(session.EncryptionMetadata, envelope, password)
 	if cliErr != nil {
 		return r.fail(flags.output, *cliErr)
 	}
@@ -249,7 +248,7 @@ func (r *CommandRunner) runUpdate(args []string, defaults commonFlags) int {
 		})
 	}
 
-	ciphertext, nonce, cliErr := encryptItemPayload(session.ServerURL, password, plaintext)
+	ciphertext, nonce, cliErr := encryptItemPayload(session.EncryptionMetadata, password, plaintext)
 	if cliErr != nil {
 		return r.fail(flags.output, *cliErr)
 	}
@@ -540,6 +539,13 @@ func (r *CommandRunner) newAuthenticatedClient(flags commonFlags) (*Client, *Ses
 			Message:  err.Error(),
 		}
 	}
+	if err := validateEncryptionMetadata(session.EncryptionMetadata); err != nil {
+		return nil, nil, &cliError{
+			ExitCode: exitCodeError,
+			Code:     domain.ErrorCodeInternalError,
+			Message:  err.Error(),
+		}
+	}
 
 	apiClient, err := r.newAPIClient(commonFlags{
 		server:   session.ServerURL,
@@ -584,8 +590,8 @@ func (r *CommandRunner) readSecret(prompt string, _ string) (string, *cliError) 
 	return value, nil
 }
 
-func decryptItemWithPassword(serverURL string, envelope *domain.ItemEnvelope, password string) (itemView, *cliError) {
-	key, err := deriveSessionEncryptionKey(serverURL, password)
+func decryptItemWithPassword(metadata domain.EncryptionMetadata, envelope *domain.ItemEnvelope, password string) (itemView, *cliError) {
+	key, err := deriveSessionEncryptionKey(metadata, password)
 	if err != nil {
 		return itemView{}, &cliError{
 			ExitCode: exitCodeError,
@@ -615,8 +621,8 @@ func decryptItemWithPassword(serverURL string, envelope *domain.ItemEnvelope, pa
 	return item, nil
 }
 
-func encryptItemPayload(serverURL, password string, plaintext []byte) (string, string, *cliError) {
-	key, err := deriveSessionEncryptionKey(serverURL, password)
+func encryptItemPayload(metadata domain.EncryptionMetadata, password string, plaintext []byte) (string, string, *cliError) {
+	key, err := deriveSessionEncryptionKey(metadata, password)
 	if err != nil {
 		return "", "", &cliError{
 			ExitCode: exitCodeError,
@@ -637,10 +643,23 @@ func encryptItemPayload(serverURL, password string, plaintext []byte) (string, s
 	return ciphertext, nonce, nil
 }
 
-func deriveSessionEncryptionKey(serverURL, password string) ([]byte, error) {
-	saltHash := sha256.Sum256([]byte("gopherspass/client-item-key:" + canonicalServerURL(serverURL)))
-	encodedSalt := base64.RawStdEncoding.EncodeToString(saltHash[:16])
-	return appcrypto.DeriveKey(password, encodedSalt)
+func deriveSessionEncryptionKey(metadata domain.EncryptionMetadata, password string) ([]byte, error) {
+	if err := validateEncryptionMetadata(metadata); err != nil {
+		return nil, err
+	}
+
+	return appcrypto.DeriveKey(password, metadata.Salt)
+}
+
+func validateEncryptionMetadata(metadata domain.EncryptionMetadata) error {
+	if metadata.Version != domain.EncryptionMetadataVersionV1 {
+		return errors.New("unsupported encryption metadata version")
+	}
+	if strings.TrimSpace(metadata.Salt) == "" {
+		return errors.New("encryption metadata salt is required")
+	}
+
+	return nil
 }
 
 func canonicalServerURL(rawURL string) string {

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,7 +56,10 @@ func TestClientOmitsBearerTokenWhenSessionIsEmpty(t *testing.T) {
 		gotAuthorization = r.Header.Get("Authorization")
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]any{"user_id": "usr_123"})
+		_ = json.NewEncoder(w).Encode(domain.RegisterResponse{
+			UserID:             "usr_123",
+			EncryptionMetadata: supportedTestEncryptionMetadata(),
+		})
 	}))
 	t.Cleanup(server.Close)
 
@@ -67,12 +71,15 @@ func TestClientOmitsBearerTokenWhenSessionIsEmpty(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	_, err = client.Register(context.Background(), domain.RegisterRequest{
+	response, err := client.Register(context.Background(), domain.RegisterRequest{
 		Username: "alice",
 		Password: "correct horse battery staple",
 	})
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
+	}
+	if response.UserID != "usr_123" || response.EncryptionMetadata != supportedTestEncryptionMetadata() {
+		t.Fatalf("register response = %+v", response)
 	}
 
 	if gotAuthorization != "" {
@@ -96,9 +103,10 @@ func TestClientUsesConfiguredTimeoutAndInsecureTLS(t *testing.T) {
 	t.Parallel()
 
 	client, err := New(Config{
-		BaseURL:     "https://example.com",
-		Timeout:     5 * time.Second,
-		InsecureTLS: true,
+		BaseURL:          "https://example.com",
+		Timeout:          5 * time.Second,
+		InsecureTLS:      true,
+		AllowInsecureTLS: true,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -106,6 +114,48 @@ func TestClientUsesConfiguredTimeoutAndInsecureTLS(t *testing.T) {
 
 	if client.httpClient.Timeout != 5*time.Second {
 		t.Fatalf("timeout = %v, want %v", client.httpClient.Timeout, 5*time.Second)
+	}
+
+	transport, ok := client.httpClient.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport type = %T, want *http.Transport", client.httpClient.Transport)
+	}
+	if transport.TLSClientConfig == nil || !transport.TLSClientConfig.InsecureSkipVerify {
+		t.Fatal("TLSClientConfig.InsecureSkipVerify = false, want true")
+	}
+}
+
+func TestNewRejectsInsecureTLSWithoutOptIn(t *testing.T) {
+	t.Parallel()
+
+	_, err := New(Config{
+		BaseURL:     "https://example.com",
+		InsecureTLS: true,
+	})
+	if err == nil {
+		t.Fatal("New() error = nil, want policy error")
+	}
+	if !strings.Contains(err.Error(), "explicit opt-in") {
+		t.Fatalf("New() error = %q, want explicit opt-in message", err)
+	}
+}
+
+func TestNewAllowsInsecureTLSWithOptInAndWarns(t *testing.T) {
+	t.Parallel()
+
+	var stderr bytes.Buffer
+	client, err := New(Config{
+		BaseURL:          "https://example.com",
+		InsecureTLS:      true,
+		AllowInsecureTLS: true,
+		WarningWriter:    &stderr,
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	if stderr.String() != insecureTLSWarningMessage+"\n" {
+		t.Fatalf("warning = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\n")
 	}
 
 	transport, ok := client.httpClient.Transport.(*http.Transport)
@@ -150,8 +200,9 @@ func TestClientLogin(t *testing.T) {
 
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(domain.LoginResponse{
-			Token:     "opaque-session-token",
-			ExpiresAt: time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC),
+			Token:              "opaque-session-token",
+			ExpiresAt:          time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC),
+			EncryptionMetadata: supportedTestEncryptionMetadata(),
 		})
 	})
 
@@ -166,6 +217,9 @@ func TestClientLogin(t *testing.T) {
 
 	if response.Token != "opaque-session-token" {
 		t.Fatalf("token = %q, want %q", response.Token, "opaque-session-token")
+	}
+	if response.EncryptionMetadata != supportedTestEncryptionMetadata() {
+		t.Fatalf("encryption metadata = %+v, want %+v", response.EncryptionMetadata, supportedTestEncryptionMetadata())
 	}
 }
 

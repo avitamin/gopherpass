@@ -20,12 +20,16 @@ import (
 
 const defaultTimeout = 30 * time.Second
 
+const insecureTLSWarningMessage = "warning: insecure TLS mode enabled; certificate verification is disabled"
+
 type Config struct {
-	BaseURL     string
-	Timeout     time.Duration
-	InsecureTLS bool
-	Token       string
-	HTTPClient  *http.Client
+	BaseURL          string
+	Timeout          time.Duration
+	InsecureTLS      bool
+	AllowInsecureTLS bool
+	WarningWriter    io.Writer
+	Token            string
+	HTTPClient       *http.Client
 }
 
 type Client struct {
@@ -72,6 +76,14 @@ func New(cfg Config) (*Client, error) {
 	}
 	if !strings.EqualFold(parsedURL.Scheme, "https") {
 		return nil, errors.New("base URL must use https")
+	}
+	if cfg.InsecureTLS {
+		if !cfg.AllowInsecureTLS {
+			return nil, errors.New("insecure TLS mode requires explicit opt-in")
+		}
+		if cfg.WarningWriter != nil {
+			fmt.Fprintln(cfg.WarningWriter, insecureTLSWarningMessage)
+		}
 	}
 
 	httpClient := cfg.HTTPClient

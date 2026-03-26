@@ -2,12 +2,14 @@ package client
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,15 +36,16 @@ func TestCommandRunnerLoginStoresSession(t *testing.T) {
 
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(domain.LoginResponse{
-			Token:     "opaque-session-token",
-			ExpiresAt: time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC),
+			Token:              "opaque-session-token",
+			ExpiresAt:          time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC),
+			EncryptionMetadata: supportedTestEncryptionMetadata(),
 		})
 	}))
 	t.Cleanup(server.Close)
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout:       &stdout,
 		Stderr:       &stderr,
 		Version:      "1.0.0",
@@ -61,8 +64,8 @@ func TestCommandRunnerLoginStoresSession(t *testing.T) {
 	if stdout.String() != "login successful\n" {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), "login successful\n")
 	}
-	if stderr.Len() != 0 {
-		t.Fatalf("stderr = %q, want empty", stderr.String())
+	if stderr.String() != insecureTLSWarningMessage+"\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\n")
 	}
 
 	session, err := store.Read()
@@ -75,20 +78,48 @@ func TestCommandRunnerLoginStoresSession(t *testing.T) {
 	if session.ServerURL != server.URL {
 		t.Fatalf("server_url = %q, want %q", session.ServerURL, server.URL)
 	}
+	if session.EncryptionMetadata != supportedTestEncryptionMetadata() {
+		t.Fatalf("encryption metadata = %+v, want %+v", session.EncryptionMetadata, supportedTestEncryptionMetadata())
+	}
+}
+
+func TestCommandRunnerLoginRejectsInsecureTLSWithoutOptIn(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("login request should not be sent when insecure TLS opt-in is missing")
+	}))
+	t.Cleanup(server.Close)
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	runner := NewCommandRunner(CommandRunnerConfig{
+		Stdout: &stdout,
+		Stderr: &stderr,
+		PasswordReader: func(string) (string, error) {
+			return "secret-password", nil
+		},
+	})
+
+	code := runner.Run([]string{"login", "--server", server.URL, "--username", "alice", "--insecure"})
+	if code != exitCodeUsage {
+		t.Fatalf("Run() exit code = %d, want %d", code, exitCodeUsage)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout = %q, want empty", stdout.String())
+	}
+	if stderr.String() != "insecure TLS mode requires explicit opt-in\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), "insecure TLS mode requires explicit opt-in\n")
+	}
 }
 
 func TestCommandRunnerLogoutRevokesAndDeletesSession(t *testing.T) {
 	t.Parallel()
 
 	store := newTestSessionStore(t)
-	if err := store.Write(Session{
-		Token:     "opaque-session-token",
-		ServerURL: "https://placeholder.example.test",
-	}); err != nil {
-		t.Fatalf("Write() error = %v", err)
-	}
-
+	var requestCount atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestCount.Add(1)
 		if r.Method != http.MethodPost {
 			t.Fatalf("method = %s, want %s", r.Method, http.MethodPost)
 		}
@@ -112,13 +143,13 @@ func TestCommandRunnerLogoutRevokesAndDeletesSession(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout:       &stdout,
 		Stderr:       &stderr,
 		SessionStore: store,
 	})
 
-	code := runner.Run([]string{"logout", "--insecure"})
+	code := runner.Run([]string{"logout", "--server", server.URL + "/", "--insecure"})
 	if code != exitCodeSuccess {
 		t.Fatalf("Run() exit code = %d, want %d, stderr = %q", code, exitCodeSuccess, stderr.String())
 	}
@@ -126,13 +157,62 @@ func TestCommandRunnerLogoutRevokesAndDeletesSession(t *testing.T) {
 	if stdout.String() != "logout successful\n" {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), "logout successful\n")
 	}
-	if stderr.Len() != 0 {
-		t.Fatalf("stderr = %q, want empty", stderr.String())
+	if stderr.String() != insecureTLSWarningMessage+"\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\n")
+	}
+	if got := requestCount.Load(); got != 1 {
+		t.Fatalf("logout request count = %d, want 1", got)
 	}
 
 	_, err := store.Read()
 	if !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("Read() error = %v, want %v", err, ErrSessionNotFound)
+	}
+}
+
+func TestCommandRunnerLogoutRejectsCrossHostOverride(t *testing.T) {
+	t.Parallel()
+
+	store := newTestSessionStore(t)
+	var requestCount atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestCount.Add(1)
+		t.Fatal("logout should not send a request when server override mismatches the active session")
+	}))
+	t.Cleanup(server.Close)
+
+	if err := store.Write(Session{
+		Token:     "opaque-session-token",
+		ServerURL: server.URL,
+	}); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
+		Stdout:       &stdout,
+		Stderr:       &stderr,
+		SessionStore: store,
+	})
+
+	code := runner.Run([]string{"logout", "--server", "https://evil.example", "--insecure"})
+	if code != exitCodeUsage {
+		t.Fatalf("Run() exit code = %d, want %d", code, exitCodeUsage)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout = %q, want empty", stdout.String())
+	}
+	if requestCount.Load() != 0 {
+		t.Fatalf("logout request count = %d, want 0", requestCount.Load())
+	}
+
+	session, err := store.Read()
+	if err != nil {
+		t.Fatalf("Read() error = %v, want session to remain", err)
+	}
+	if session.Token != "opaque-session-token" || session.ServerURL != server.URL {
+		t.Fatalf("session = %+v, want active session to remain", session)
 	}
 }
 
@@ -181,13 +261,16 @@ func TestCommandRunnerRegisterJSON(t *testing.T) {
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(domain.RegisterResponse{UserID: "usr_123"})
+		_ = json.NewEncoder(w).Encode(domain.RegisterResponse{
+			UserID:             "usr_123",
+			EncryptionMetadata: supportedTestEncryptionMetadata(),
+		})
 	}))
 	t.Cleanup(server.Close)
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout: &stdout,
 		Stderr: &stderr,
 		PasswordReader: func(string) (string, error) {
@@ -199,8 +282,8 @@ func TestCommandRunnerRegisterJSON(t *testing.T) {
 	if code != exitCodeSuccess {
 		t.Fatalf("Run() exit code = %d, want %d, stderr = %q", code, exitCodeSuccess, stderr.String())
 	}
-	if stderr.Len() != 0 {
-		t.Fatalf("stderr = %q, want empty", stderr.String())
+	if stderr.String() != insecureTLSWarningMessage+"\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\n")
 	}
 
 	var payload commandStatus
@@ -212,24 +295,65 @@ func TestCommandRunnerRegisterJSON(t *testing.T) {
 	}
 }
 
-func TestCommandRunnerLogoutDeletesSessionWhenServerReturnsUnauthorized(t *testing.T) {
+func TestCommandRunnerLoginRejectsUnsupportedEncryptionMetadataVersion(t *testing.T) {
 	t.Parallel()
 
 	store := newTestSessionStore(t)
-	if err := store.Write(Session{
-		Token:     "opaque-session-token",
-		ServerURL: "https://placeholder.example.test",
-	}); err != nil {
-		t.Fatalf("Write() error = %v", err)
-	}
-
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(domain.ErrorResponse{
-			Error:   domain.ErrorCodeUnauthorized,
-			Message: "session expired",
+		_ = json.NewEncoder(w).Encode(domain.LoginResponse{
+			Token:              "opaque-session-token",
+			ExpiresAt:          time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC),
+			EncryptionMetadata: unsupportedTestEncryptionMetadata(),
 		})
+	}))
+	t.Cleanup(server.Close)
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
+		Stdout:       &stdout,
+		Stderr:       &stderr,
+		SessionStore: store,
+		PasswordReader: func(string) (string, error) {
+			return "secret-password", nil
+		},
+	})
+
+	code := runner.Run([]string{"login", "--server", server.URL, "--username", "alice", "--insecure"})
+	if code != exitCodeError {
+		t.Fatalf("Run() exit code = %d, want %d", code, exitCodeError)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout = %q, want empty", stdout.String())
+	}
+	if stderr.String() != insecureTLSWarningMessage+"\nunsupported encryption metadata version\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\nunsupported encryption metadata version\n")
+	}
+
+	_, err := store.Read()
+	if !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("Read() error = %v, want %v", err, ErrSessionNotFound)
+	}
+}
+
+func TestCommandRunnerLogoutKeepsSessionWhenServerDoesNotReturn204(t *testing.T) {
+	t.Parallel()
+
+	store := newTestSessionStore(t)
+	var requestCount atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestCount.Add(1)
+		if r.Method != http.MethodPost {
+			t.Fatalf("method = %s, want %s", r.Method, http.MethodPost)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer opaque-session-token" {
+			t.Fatalf("Authorization header = %q, want %q", got, "Bearer opaque-session-token")
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	}))
 	t.Cleanup(server.Close)
 
@@ -242,23 +366,32 @@ func TestCommandRunnerLogoutDeletesSessionWhenServerReturnsUnauthorized(t *testi
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout:       &stdout,
 		Stderr:       &stderr,
 		SessionStore: store,
 	})
 
 	code := runner.Run([]string{"logout", "--insecure"})
-	if code != exitCodeSuccess {
-		t.Fatalf("Run() exit code = %d, want %d, stderr = %q", code, exitCodeSuccess, stderr.String())
+	if code == exitCodeSuccess {
+		t.Fatalf("Run() exit code = %d, want non-success, stderr = %q", code, stderr.String())
 	}
-	if stdout.String() != "logout successful\n" {
-		t.Fatalf("stdout = %q, want %q", stdout.String(), "logout successful\n")
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout = %q, want empty", stdout.String())
+	}
+	if stderr.String() != insecureTLSWarningMessage+"\n200 OK\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\n200 OK\n")
+	}
+	if requestCount.Load() != 1 {
+		t.Fatalf("logout request count = %d, want 1", requestCount.Load())
 	}
 
-	_, err := store.Read()
-	if !errors.Is(err, ErrSessionNotFound) {
-		t.Fatalf("Read() error = %v, want %v", err, ErrSessionNotFound)
+	session, err := store.Read()
+	if err != nil {
+		t.Fatalf("Read() error = %v, want session to remain", err)
+	}
+	if session.Token != "opaque-session-token" || session.ServerURL != server.URL {
+		t.Fatalf("session = %+v, want active session to remain", session)
 	}
 }
 
@@ -483,7 +616,7 @@ func TestCommandRunnerLoginInvalidCredentials(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout: &stdout,
 		Stderr: &stderr,
 		PasswordReader: func(string) (string, error) {
@@ -498,8 +631,8 @@ func TestCommandRunnerLoginInvalidCredentials(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Fatalf("stdout = %q, want empty", stdout.String())
 	}
-	if stderr.String() != "authentication failed\n" {
-		t.Fatalf("stderr = %q, want %q", stderr.String(), "authentication failed\n")
+	if stderr.String() != insecureTLSWarningMessage+"\nauthentication failed\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\nauthentication failed\n")
 	}
 }
 
@@ -742,5 +875,20 @@ func decodeClientRequestJSON(t *testing.T, r *http.Request, target any) {
 
 	if err := json.NewDecoder(r.Body).Decode(target); err != nil {
 		t.Fatalf("json decode error = %v", err)
+	}
+}
+
+func supportedTestEncryptionMetadata() domain.EncryptionMetadata {
+	return testEncryptionMetadata("0123456789abcdef", domain.EncryptionMetadataVersionV1)
+}
+
+func unsupportedTestEncryptionMetadata() domain.EncryptionMetadata {
+	return testEncryptionMetadata("fedcba9876543210", domain.EncryptionMetadataVersionV1+1)
+}
+
+func testEncryptionMetadata(rawSalt string, version int) domain.EncryptionMetadata {
+	return domain.EncryptionMetadata{
+		Version: version,
+		Salt:    base64.RawStdEncoding.EncodeToString([]byte(rawSalt)),
 	}
 }

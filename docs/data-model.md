@@ -17,12 +17,14 @@
 - `username`
 - `password_hash`
 - `password_salt`
+- `encryption_salt`
 - `created_at`
 
 Ограничения:
 - `username` должен быть уникальным
 - `password_hash` никогда не хранит plaintext
 - `password_salt` используется для проверки пароля на сервере и не должен трактоваться как готовый ключ шифрования или как замена domain-separated client KDF
+- `encryption_salt` должен быть случайным, non-null и возвращаться клиенту как non-secret metadata для item key derivation
 
 ### Session
 

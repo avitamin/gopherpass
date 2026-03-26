@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/avitamin/gopherspass/internal/domain"
 )
 
 func TestSessionStoreWriteReadDelete(t *testing.T) {
@@ -20,8 +22,9 @@ func TestSessionStoreWriteReadDelete(t *testing.T) {
 	}
 
 	want := Session{
-		Token:     "opaque-session-token",
-		ServerURL: "https://vault.example.test",
+		Token:              "opaque-session-token",
+		ServerURL:          "https://vault.example.test",
+		EncryptionMetadata: supportedTestEncryptionMetadata(),
 	}
 
 	if err := store.Write(want); err != nil {
@@ -37,7 +40,7 @@ func TestSessionStoreWriteReadDelete(t *testing.T) {
 		t.Fatalf("session file stat error = %v", err)
 	}
 
-	var raw map[string]string
+	var raw map[string]json.RawMessage
 	data, err := os.ReadFile(sessionPath)
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
@@ -46,14 +49,29 @@ func TestSessionStoreWriteReadDelete(t *testing.T) {
 		t.Fatalf("json.Unmarshal() error = %v", err)
 	}
 
-	if len(raw) != 2 {
-		t.Fatalf("session file keys = %d, want 2", len(raw))
+	if len(raw) != 3 {
+		t.Fatalf("session file keys = %d, want 3", len(raw))
 	}
-	if raw["token"] != want.Token {
-		t.Fatalf("token = %q, want %q", raw["token"], want.Token)
+	var token string
+	if err := json.Unmarshal(raw["token"], &token); err != nil {
+		t.Fatalf("json.Unmarshal(token) error = %v", err)
 	}
-	if raw["server_url"] != want.ServerURL {
-		t.Fatalf("server_url = %q, want %q", raw["server_url"], want.ServerURL)
+	if token != want.Token {
+		t.Fatalf("token = %q, want %q", token, want.Token)
+	}
+	var serverURL string
+	if err := json.Unmarshal(raw["server_url"], &serverURL); err != nil {
+		t.Fatalf("json.Unmarshal(server_url) error = %v", err)
+	}
+	if serverURL != want.ServerURL {
+		t.Fatalf("server_url = %q, want %q", serverURL, want.ServerURL)
+	}
+	var encryptionMetadata domain.EncryptionMetadata
+	if err := json.Unmarshal(raw["encryption_metadata"], &encryptionMetadata); err != nil {
+		t.Fatalf("json.Unmarshal(encryption_metadata) error = %v", err)
+	}
+	if encryptionMetadata != want.EncryptionMetadata {
+		t.Fatalf("encryption_metadata = %+v, want %+v", encryptionMetadata, want.EncryptionMetadata)
 	}
 
 	if runtime.GOOS != "windows" {

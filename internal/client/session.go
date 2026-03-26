@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/avitamin/gopherspass/internal/domain"
 )
 
 const (
@@ -19,8 +21,9 @@ const (
 var ErrSessionNotFound = errors.New("session not found")
 
 type Session struct {
-	Token     string `json:"token"`
-	ServerURL string `json:"server_url"`
+	Token              string                    `json:"token"`
+	ServerURL          string                    `json:"server_url"`
+	EncryptionMetadata domain.EncryptionMetadata `json:"encryption_metadata"`
 }
 
 type SessionStore struct {

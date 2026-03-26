@@ -27,27 +27,31 @@ const (
 	exitCodeVersionConflict = 5
 )
 
+const insecureTLSEnvVar = "GOPHERSPASS_ALLOW_INSECURE_TLS"
+
 var errTerminalNotSupported = errors.New("terminal input is not supported")
 var errSecurePasswordInputUnavailable = errors.New("secure password input is unavailable")
 
 type CommandRunnerConfig struct {
-	Stdin          io.Reader
-	Stdout         io.Writer
-	Stderr         io.Writer
-	Version        string
-	BuildDate      string
-	SessionStore   *SessionStore
-	PasswordReader func(string) (string, error)
+	Stdin            io.Reader
+	Stdout           io.Writer
+	Stderr           io.Writer
+	Version          string
+	BuildDate        string
+	SessionStore     *SessionStore
+	PasswordReader   func(string) (string, error)
+	AllowInsecureTLS bool
 }
 
 type CommandRunner struct {
-	stdin          io.Reader
-	stdout         io.Writer
-	stderr         io.Writer
-	version        string
-	buildDate      string
-	sessionStore   *SessionStore
-	passwordReader func(string) (string, error)
+	stdin            io.Reader
+	stdout           io.Writer
+	stderr           io.Writer
+	version          string
+	buildDate        string
+	sessionStore     *SessionStore
+	passwordReader   func(string) (string, error)
+	allowInsecureTLS bool
 }
 
 type commonFlags struct {
@@ -101,13 +105,14 @@ func NewCommandRunner(cfg CommandRunnerConfig) *CommandRunner {
 	}
 
 	return &CommandRunner{
-		stdin:          stdin,
-		stdout:         stdout,
-		stderr:         stderr,
-		version:        cfg.Version,
-		buildDate:      cfg.BuildDate,
-		sessionStore:   sessionStore,
-		passwordReader: passwordReader,
+		stdin:            stdin,
+		stdout:           stdout,
+		stderr:           stderr,
+		version:          cfg.Version,
+		buildDate:        cfg.BuildDate,
+		sessionStore:     sessionStore,
+		passwordReader:   passwordReader,
+		allowInsecureTLS: cfg.AllowInsecureTLS || insecureTLSAllowedFromEnv(),
 	}
 }
 
@@ -241,6 +246,13 @@ func (r *CommandRunner) runRegister(args []string, defaults commonFlags) int {
 	if err != nil {
 		return r.fail(flags.output, r.mapCommandError(err))
 	}
+	if err := validateEncryptionMetadata(response.EncryptionMetadata); err != nil {
+		return r.fail(flags.output, cliError{
+			ExitCode: exitCodeError,
+			Code:     domain.ErrorCodeInternalError,
+			Message:  err.Error(),
+		})
+	}
 
 	return r.writeOutput(flags.output, commandStatus{
 		Status: "user registered",
@@ -302,10 +314,18 @@ func (r *CommandRunner) runLogin(args []string, defaults commonFlags) int {
 	if err != nil {
 		return r.fail(flags.output, r.mapCommandError(err))
 	}
+	if err := validateEncryptionMetadata(response.EncryptionMetadata); err != nil {
+		return r.fail(flags.output, cliError{
+			ExitCode: exitCodeError,
+			Code:     domain.ErrorCodeInternalError,
+			Message:  err.Error(),
+		})
+	}
 
 	if err := r.sessionStore.Write(Session{
-		Token:     response.Token,
-		ServerURL: flags.server,
+		Token:              response.Token,
+		ServerURL:          flags.server,
+		EncryptionMetadata: response.EncryptionMetadata,
 	}); err != nil {
 		return r.fail(flags.output, cliError{
 			ExitCode: exitCodeError,
@@ -349,13 +369,16 @@ func (r *CommandRunner) runLogout(args []string, defaults commonFlags) int {
 		})
 	}
 
-	serverURL := session.ServerURL
-	if strings.TrimSpace(flags.server) != "" {
-		serverURL = flags.server
+	if err := validateAuthenticatedServerOverride(session.ServerURL, flags.server); err != nil {
+		return r.fail(flags.output, cliError{
+			ExitCode: exitCodeUsage,
+			Code:     domain.ErrorCodeInvalidRequest,
+			Message:  err.Error(),
+		})
 	}
 
 	apiClient, err := r.newAPIClient(commonFlags{
-		server:   serverURL,
+		server:   session.ServerURL,
 		timeout:  flags.timeout,
 		output:   flags.output,
 		insecure: flags.insecure,
@@ -370,10 +393,7 @@ func (r *CommandRunner) runLogout(args []string, defaults commonFlags) int {
 
 	logoutErr := apiClient.Logout(context.Background())
 	if logoutErr != nil {
-		var apiErr *APIError
-		if !errors.As(logoutErr, &apiErr) || apiErr.Code != domain.ErrorCodeUnauthorized {
-			return r.fail(flags.output, r.mapCommandError(logoutErr))
-		}
+		return r.fail(flags.output, r.mapCommandError(logoutErr))
 	}
 
 	if err := r.sessionStore.Delete(); err != nil {
@@ -391,10 +411,12 @@ func (r *CommandRunner) runLogout(args []string, defaults commonFlags) int {
 
 func (r *CommandRunner) newAPIClient(flags commonFlags, token string) (*Client, error) {
 	return New(Config{
-		BaseURL:     flags.server,
-		Timeout:     flags.timeout,
-		InsecureTLS: flags.insecure,
-		Token:       token,
+		BaseURL:          flags.server,
+		Timeout:          flags.timeout,
+		InsecureTLS:      flags.insecure,
+		AllowInsecureTLS: r.allowInsecureTLS,
+		WarningWriter:    r.stderr,
+		Token:            token,
 	})
 }
 
@@ -442,7 +464,7 @@ func bindCommonFlags(set *flag.FlagSet, flags *commonFlags) {
 	set.StringVar(&flags.server, "server", flags.server, "server base URL")
 	set.DurationVar(&flags.timeout, "timeout", flags.timeout, "request timeout")
 	set.StringVar(&flags.output, "output", flags.output, "output format: text or json")
-	set.BoolVar(&flags.insecure, "insecure", flags.insecure, "disable TLS verification")
+	set.BoolVar(&flags.insecure, "insecure", flags.insecure, "disable TLS verification (requires GOPHERSPASS_ALLOW_INSECURE_TLS=1)")
 }
 
 func validateOutput(output string) error {
@@ -569,7 +591,7 @@ func (r *CommandRunner) printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  --server <url>       base server URL")
 	fmt.Fprintln(w, "  --timeout <duration> request timeout")
 	fmt.Fprintln(w, "  --output <format>    text or json")
-	fmt.Fprintln(w, "  --insecure           disable TLS verification")
+	fmt.Fprintf(w, "  --insecure           disable TLS verification (requires %s=1)\n", insecureTLSEnvVar)
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "commands:")
 	fmt.Fprintln(w, "  version    print client version information")
@@ -581,6 +603,15 @@ func (r *CommandRunner) printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  add        create a new encrypted item")
 	fmt.Fprintln(w, "  update     update an existing encrypted item")
 	fmt.Fprintln(w, "  delete     delete an existing item")
+}
+
+func insecureTLSAllowedFromEnv() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(insecureTLSEnvVar))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 func newPasswordReader(stdin io.Reader, promptWriter io.Writer) func(string) (string, error) {

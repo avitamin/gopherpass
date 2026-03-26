@@ -52,7 +52,7 @@ go test ./... -cover
 make test-integration
 ```
 
-6. Полный ручной CLI smoke flow требует внешнего HTTPS endpoint поверх локального server binary. Репозиторий не содержит готовый reverse proxy или TLS-обертку для этого сценария. Если такой endpoint уже есть, используйте его в `--server`; для self-signed сертификатов добавьте `--insecure`.
+6. Полный ручной CLI smoke flow требует внешнего HTTPS endpoint поверх локального server binary. Репозиторий не содержит готовый reverse proxy или TLS-обертку для этого сценария. Если такой endpoint уже есть, используйте его в `--server`; для self-signed сертификатов добавьте `--insecure` и `GOPHERSPASS_ALLOW_INSECURE_TLS=1`.
 
 ## Что делает Makefile
 

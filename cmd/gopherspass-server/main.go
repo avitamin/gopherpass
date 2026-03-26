@@ -15,10 +15,15 @@ import (
 )
 
 const (
-	defaultListenAddr = "127.0.0.1:8080"
-	envListenAddr     = "GOPHERSPASS_SERVER_ADDR"
-	envPostgresDSN    = "GOPHERSPASS_POSTGRES_DSN"
-	shutdownTimeout   = 5 * time.Second
+	defaultListenAddr       = "127.0.0.1:8080"
+	envListenAddr           = "GOPHERSPASS_SERVER_ADDR"
+	envPostgresDSN          = "GOPHERSPASS_POSTGRES_DSN"
+	shutdownTimeout         = 5 * time.Second
+	serverReadHeaderTimeout = 5 * time.Second
+	serverReadTimeout       = 30 * time.Second
+	serverWriteTimeout      = 30 * time.Second
+	serverIdleTimeout       = 60 * time.Second
+	serverMaxHeaderBytes    = 1 << 20
 )
 
 type config struct {
@@ -98,9 +103,7 @@ func serve(ctx context.Context, listener net.Listener, stderr io.Writer, store *
 	defer listener.Close()
 	defer store.Close()
 
-	httpServer := &http.Server{
-		Handler: server.NewHandler(store),
-	}
+	httpServer := newHTTPServer(server.NewHandler(store))
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -137,6 +140,17 @@ func stringsOrDefault(value, fallback string) string {
 	}
 
 	return value
+}
+
+func newHTTPServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: serverReadHeaderTimeout,
+		ReadTimeout:       serverReadTimeout,
+		WriteTimeout:      serverWriteTimeout,
+		IdleTimeout:       serverIdleTimeout,
+		MaxHeaderBytes:    serverMaxHeaderBytes,
+	}
 }
 
 func printUsage(w io.Writer) {

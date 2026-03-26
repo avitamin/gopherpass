@@ -198,6 +198,32 @@ func TestServeRejectsNilDependencies(t *testing.T) {
 	})
 }
 
+func TestNewHTTPServerUsesDefensiveDefaults(t *testing.T) {
+	t.Parallel()
+
+	httpServer := newHTTPServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+
+	if httpServer.ReadHeaderTimeout <= 0 {
+		t.Fatalf("ReadHeaderTimeout = %v, want non-zero", httpServer.ReadHeaderTimeout)
+	}
+	if httpServer.ReadTimeout <= 0 {
+		t.Fatalf("ReadTimeout = %v, want non-zero", httpServer.ReadTimeout)
+	}
+	if httpServer.WriteTimeout <= 0 {
+		t.Fatalf("WriteTimeout = %v, want non-zero", httpServer.WriteTimeout)
+	}
+	if httpServer.IdleTimeout <= 0 {
+		t.Fatalf("IdleTimeout = %v, want non-zero", httpServer.IdleTimeout)
+	}
+	if httpServer.MaxHeaderBytes <= 0 {
+		t.Fatalf("MaxHeaderBytes = %d, want non-zero", httpServer.MaxHeaderBytes)
+	}
+
+	if httpServer.MaxHeaderBytes != serverMaxHeaderBytes {
+		t.Fatalf("MaxHeaderBytes = %d, want %d", httpServer.MaxHeaderBytes, serverMaxHeaderBytes)
+	}
+}
+
 func TestStringsOrDefault(t *testing.T) {
 	if got := stringsOrDefault("", "fallback"); got != "fallback" {
 		t.Fatalf("stringsOrDefault() = %q, want %q", got, "fallback")

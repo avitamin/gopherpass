@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	appcrypto "github.com/avitamin/gopherspass/internal/crypto"
 	"github.com/avitamin/gopherspass/internal/domain"
@@ -19,6 +22,10 @@ const (
 	pathAuthLogin    = "/api/v1/auth/login"
 	pathAuthLogout   = "/api/v1/auth/logout"
 	pathItems        = "/api/v1/items"
+
+	authThrottleLimit           = 5
+	authThrottleWindow          = time.Minute
+	registrationPasswordMinimum = 8
 )
 
 type authActions struct {
@@ -38,8 +45,9 @@ type itemActions struct {
 }
 
 type httpHandler struct {
-	auth  authActions
-	items itemActions
+	auth        authActions
+	items       itemActions
+	authLimiter *authLimiter
 }
 
 func NewHandler(store *Store) http.Handler {
@@ -64,8 +72,9 @@ func NewHandler(store *Store) http.Handler {
 
 func newHandler(auth authActions, items itemActions) http.Handler {
 	return &httpHandler{
-		auth:  auth,
-		items: items,
+		auth:        auth,
+		items:       items,
+		authLimiter: newAuthLimiter(),
 	}
 }
 
@@ -118,7 +127,16 @@ func (h *httpHandler) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.rejectAuthThrottle(w, r, pathAuthRegister) {
+		return
+	}
+
 	if err := validateAuthRequest(req.Username, req.Password); err != nil {
+		h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, err.Error())
+		return
+	}
+
+	if err := validateRegistrationPassword(req.Password); err != nil {
 		h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, err.Error())
 		return
 	}
@@ -127,7 +145,7 @@ func (h *httpHandler) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrUsernameTaken):
-			h.writeError(w, http.StatusConflict, domain.ErrorCodeUsernameTaken, "username is already taken")
+			h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, "invalid registration request")
 		case errors.Is(err, ErrEmptyUsername), errors.Is(err, appcrypto.ErrEmptyPassword):
 			h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, "username and password are required")
 		default:
@@ -136,13 +154,26 @@ func (h *httpHandler) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.writeJSON(w, http.StatusCreated, domain.RegisterResponse{UserID: user.ID})
+	encryptionMetadata, err := ensureSupportedEncryptionMetadata(user.EncryptionMetadata)
+	if err != nil {
+		h.writeError(w, http.StatusInternalServerError, domain.ErrorCodeInternalError, "internal server error")
+		return
+	}
+
+	h.writeJSON(w, http.StatusCreated, domain.RegisterResponse{
+		UserID:             user.ID,
+		EncryptionMetadata: encryptionMetadata,
+	})
 }
 
 func (h *httpHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req domain.LoginRequest
 	if err := decodeJSON(r, &req); err != nil {
 		h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, err.Error())
+		return
+	}
+
+	if h.rejectAuthThrottle(w, r, pathAuthLogin) {
 		return
 	}
 
@@ -164,6 +195,12 @@ func (h *httpHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	encryptionMetadata, err := ensureSupportedEncryptionMetadata(user.EncryptionMetadata)
+	if err != nil {
+		h.writeError(w, http.StatusInternalServerError, domain.ErrorCodeInternalError, "internal server error")
+		return
+	}
+
 	session, err := h.auth.createSessionOrErr(r.Context(), user.ID)
 	if err != nil {
 		h.writeError(w, http.StatusInternalServerError, domain.ErrorCodeInternalError, "internal server error")
@@ -171,8 +208,9 @@ func (h *httpHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.writeJSON(w, http.StatusOK, domain.LoginResponse{
-		Token:     session.Token,
-		ExpiresAt: session.ExpiresAt,
+		Token:              session.Token,
+		ExpiresAt:          session.ExpiresAt,
+		EncryptionMetadata: encryptionMetadata,
 	})
 }
 
@@ -303,6 +341,81 @@ func (h *httpHandler) handleDeleteItem(w http.ResponseWriter, r *http.Request, s
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func ensureSupportedEncryptionMetadata(metadata domain.EncryptionMetadata) (domain.EncryptionMetadata, error) {
+	if metadata.Version != domain.EncryptionMetadataVersionV1 {
+		return domain.EncryptionMetadata{}, errors.New("unsupported encryption metadata version")
+	}
+	if strings.TrimSpace(metadata.Salt) == "" {
+		return domain.EncryptionMetadata{}, errors.New("encryption metadata salt is required")
+	}
+
+	return metadata, nil
+}
+
+func (h *httpHandler) rejectAuthThrottle(w http.ResponseWriter, r *http.Request, endpoint string) bool {
+	if h.authLimiter == nil {
+		return false
+	}
+
+	if !h.authLimiter.allow(authThrottleKey(endpoint, r.RemoteAddr), time.Now().UTC()) {
+		h.writeError(w, http.StatusTooManyRequests, domain.ErrorCodeInvalidRequest, "too many requests")
+		return true
+	}
+
+	return false
+}
+
+func authThrottleKey(endpoint, remoteAddr string) string {
+	remoteAddr = strings.TrimSpace(remoteAddr)
+	if remoteAddr == "" {
+		return endpoint + ":unknown"
+	}
+
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+
+	return endpoint + ":" + host
+}
+
+type authLimiter struct {
+	mu      sync.Mutex
+	buckets map[string]*authLimiterBucket
+}
+
+type authLimiterBucket struct {
+	count   int
+	resetAt time.Time
+}
+
+func newAuthLimiter() *authLimiter {
+	return &authLimiter{
+		buckets: make(map[string]*authLimiterBucket),
+	}
+}
+
+func (l *authLimiter) allow(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	bucket := l.buckets[key]
+	if bucket == nil || !now.Before(bucket.resetAt) {
+		l.buckets[key] = &authLimiterBucket{
+			count:   1,
+			resetAt: now.Add(authThrottleWindow),
+		}
+		return true
+	}
+
+	if bucket.count >= authThrottleLimit {
+		return false
+	}
+
+	bucket.count++
+	return true
 }
 
 func (h *httpHandler) writeMethodNotAllowed(w http.ResponseWriter, allow string) {
@@ -463,6 +576,17 @@ func decodeJSON(r *http.Request, dst any) error {
 func validateAuthRequest(username, password string) error {
 	if strings.TrimSpace(username) == "" || password == "" {
 		return errors.New("username and password are required")
+	}
+
+	return nil
+}
+
+func validateRegistrationPassword(password string) error {
+	if strings.TrimSpace(password) == "" {
+		return errors.New("password must not be blank")
+	}
+	if len(password) < registrationPasswordMinimum {
+		return errors.New("password must be at least 8 characters")
 	}
 
 	return nil

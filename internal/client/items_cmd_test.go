@@ -37,7 +37,7 @@ func TestCommandRunnerAddLoginPasswordEncryptsBeforeSendAndMapsType(t *testing.T
 			t.Fatalf("type = %q, want %q", captured.Type, domain.ItemTypeLoginPassword)
 		}
 
-		plaintext, err := decryptTestPayload(server.URL, "master-secret", captured.Ciphertext, captured.Nonce)
+		plaintext, err := decryptTestPayload(supportedTestEncryptionMetadata(), "master-secret", captured.Ciphertext, captured.Nonce)
 		if err != nil {
 			t.Fatalf("decryptTestPayload() error = %v", err)
 		}
@@ -65,7 +65,7 @@ func TestCommandRunnerAddLoginPasswordEncryptsBeforeSendAndMapsType(t *testing.T
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout:       &stdout,
 		Stderr:       &stderr,
 		SessionStore: store,
@@ -91,8 +91,8 @@ func TestCommandRunnerAddLoginPasswordEncryptsBeforeSendAndMapsType(t *testing.T
 	if stdout.String() != "item created\nid: itm_123\nversion: 1\n" {
 		t.Fatalf("stdout = %q", stdout.String())
 	}
-	if stderr.Len() != 0 {
-		t.Fatalf("stderr = %q, want empty", stderr.String())
+	if stderr.String() != insecureTLSWarningMessage+"\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\n")
 	}
 	if strings.Contains(captured.Ciphertext, "secret-pass") {
 		t.Fatal("ciphertext contains plaintext password")
@@ -117,7 +117,7 @@ func TestCommandRunnerAddFileMapsToBinary(t *testing.T) {
 			t.Fatalf("type = %q, want %q", request.Type, domain.ItemTypeBinary)
 		}
 
-		plaintext, err := decryptTestPayload(server.URL, "master-secret", request.Ciphertext, request.Nonce)
+		plaintext, err := decryptTestPayload(supportedTestEncryptionMetadata(), "master-secret", request.Ciphertext, request.Nonce)
 		if err != nil {
 			t.Fatalf("decryptTestPayload() error = %v", err)
 		}
@@ -145,7 +145,7 @@ func TestCommandRunnerAddFileMapsToBinary(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout:       &stdout,
 		Stderr:       &stderr,
 		SessionStore: store,
@@ -167,6 +167,9 @@ func TestCommandRunnerAddFileMapsToBinary(t *testing.T) {
 	if stdout.String() != "item created\nid: itm_file\nversion: 1\n" {
 		t.Fatalf("stdout = %q", stdout.String())
 	}
+	if stderr.String() != insecureTLSWarningMessage+"\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\n")
+	}
 }
 
 func TestCommandRunnerGetDecryptsAfterFetch(t *testing.T) {
@@ -184,7 +187,7 @@ func TestCommandRunnerGetDecryptsAfterFetch(t *testing.T) {
 
 	var server *httptest.Server
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ciphertext, nonce, cliErr := encryptItemPayload(server.URL, "master-secret", plaintext)
+		ciphertext, nonce, cliErr := encryptItemPayload(supportedTestEncryptionMetadata(), "master-secret", plaintext)
 		if cliErr != nil {
 			t.Fatalf("encryptItemPayload() error = %+v", cliErr)
 		}
@@ -206,7 +209,7 @@ func TestCommandRunnerGetDecryptsAfterFetch(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout:       &stdout,
 		Stderr:       &stderr,
 		SessionStore: store,
@@ -225,6 +228,9 @@ func TestCommandRunnerGetDecryptsAfterFetch(t *testing.T) {
 	output := stdout.String()
 	if !strings.Contains(output, "type: text\n") || !strings.Contains(output, "title: server note\n") || !strings.Contains(output, "content: root access notes\n") || !strings.Contains(output, "meta: sensitive\n") {
 		t.Fatalf("stdout = %q", output)
+	}
+	if stderr.String() != insecureTLSWarningMessage+"\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\n")
 	}
 }
 
@@ -245,7 +251,7 @@ func TestCommandRunnerUpdateEncryptsBeforeSendAndHandlesVersionConflict(t *testi
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/items/itm_123":
-			ciphertext, nonce, cliErr := encryptItemPayload(server.URL, "master-secret", originalPayload)
+			ciphertext, nonce, cliErr := encryptItemPayload(supportedTestEncryptionMetadata(), "master-secret", originalPayload)
 			if cliErr != nil {
 				t.Fatalf("encryptItemPayload() error = %+v", cliErr)
 			}
@@ -267,7 +273,7 @@ func TestCommandRunnerUpdateEncryptsBeforeSendAndHandlesVersionConflict(t *testi
 				t.Fatalf("request = %+v", request)
 			}
 
-			plaintext, err := decryptTestPayload(server.URL, "master-secret", request.Ciphertext, request.Nonce)
+			plaintext, err := decryptTestPayload(supportedTestEncryptionMetadata(), "master-secret", request.Ciphertext, request.Nonce)
 			if err != nil {
 				t.Fatalf("decryptTestPayload() error = %v", err)
 			}
@@ -296,7 +302,7 @@ func TestCommandRunnerUpdateEncryptsBeforeSendAndHandlesVersionConflict(t *testi
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout:       &stdout,
 		Stderr:       &stderr,
 		SessionStore: store,
@@ -315,8 +321,8 @@ func TestCommandRunnerUpdateEncryptsBeforeSendAndHandlesVersionConflict(t *testi
 	if stdout.Len() != 0 {
 		t.Fatalf("stdout = %q, want empty", stdout.String())
 	}
-	if stderr.String() != "version conflict\n" {
-		t.Fatalf("stderr = %q, want %q", stderr.String(), "version conflict\n")
+	if stderr.String() != insecureTLSWarningMessage+"\nversion conflict\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\nversion conflict\n")
 	}
 }
 
@@ -328,7 +334,7 @@ func TestCommandRunnerDeleteRequiresVersion(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout:       &stdout,
 		Stderr:       &stderr,
 		SessionStore: store,
@@ -369,7 +375,7 @@ func TestCommandRunnerListPrintsSafeSummary(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout:       &stdout,
 		Stderr:       &stderr,
 		SessionStore: store,
@@ -382,6 +388,9 @@ func TestCommandRunnerListPrintsSafeSummary(t *testing.T) {
 	output := stdout.String()
 	if !strings.Contains(output, "ID        TYPE            VERSION   UPDATED_AT\n") || !strings.Contains(output, "itm_1") || !strings.Contains(output, domain.ItemTypeLoginPassword) {
 		t.Fatalf("stdout = %q", output)
+	}
+	if stderr.String() != insecureTLSWarningMessage+"\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\n")
 	}
 }
 
@@ -411,7 +420,7 @@ func TestCommandRunnerAddTextJSON(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout:       &stdout,
 		Stderr:       &stderr,
 		SessionStore: store,
@@ -432,6 +441,9 @@ func TestCommandRunnerAddTextJSON(t *testing.T) {
 	if payload.Status != "item created" || payload.ID != "itm_text" || payload.Version != 1 {
 		t.Fatalf("payload = %+v", payload)
 	}
+	if stderr.String() != insecureTLSWarningMessage+"\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\n")
+	}
 }
 
 func TestCommandRunnerUpdateSuccess(t *testing.T) {
@@ -451,7 +463,7 @@ func TestCommandRunnerUpdateSuccess(t *testing.T) {
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/items/itm_123":
-			ciphertext, nonce, cliErr := encryptItemPayload(server.URL, "master-secret", originalPayload)
+			ciphertext, nonce, cliErr := encryptItemPayload(supportedTestEncryptionMetadata(), "master-secret", originalPayload)
 			if cliErr != nil {
 				t.Fatalf("encryptItemPayload() error = %+v", cliErr)
 			}
@@ -481,7 +493,7 @@ func TestCommandRunnerUpdateSuccess(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout:       &stdout,
 		Stderr:       &stderr,
 		SessionStore: store,
@@ -496,6 +508,9 @@ func TestCommandRunnerUpdateSuccess(t *testing.T) {
 	}
 	if stdout.String() != "item updated\nid: itm_123\nversion: 4\n" {
 		t.Fatalf("stdout = %q", stdout.String())
+	}
+	if stderr.String() != insecureTLSWarningMessage+"\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\n")
 	}
 }
 
@@ -654,6 +669,60 @@ func TestNewAuthenticatedClientRequiresSession(t *testing.T) {
 	}
 }
 
+func TestNewAuthenticatedClientRejectsUnsupportedEncryptionMetadataVersion(t *testing.T) {
+	t.Parallel()
+
+	store := newTestSessionStore(t)
+	writeTestSessionWithMetadata(t, store, "https://vault.example.test", unsupportedTestEncryptionMetadata())
+
+	runner := NewCommandRunner(CommandRunnerConfig{
+		SessionStore: store,
+	})
+
+	client, session, cliErr := runner.newAuthenticatedClient(commonFlags{
+		server:   "https://vault.example.test",
+		timeout:  defaultTimeout,
+		output:   OutputText,
+		insecure: true,
+	})
+	if client != nil || session != nil {
+		t.Fatalf("client/session = (%v, %v), want nil", client, session)
+	}
+	if cliErr == nil {
+		t.Fatal("cliErr = nil, want unsupported metadata error")
+	}
+	if cliErr.ExitCode != exitCodeError || cliErr.Code != domain.ErrorCodeInternalError || cliErr.Message != "unsupported encryption metadata version" {
+		t.Fatalf("cliErr = %+v", cliErr)
+	}
+}
+
+func TestDeriveSessionEncryptionKeyUsesEncryptionMetadata(t *testing.T) {
+	t.Parallel()
+
+	sameSaltMetadata := supportedTestEncryptionMetadata()
+	otherSaltMetadata := testEncryptionMetadata("fedcba9876543210", domain.EncryptionMetadataVersionV1)
+
+	key1, err := deriveSessionEncryptionKey(sameSaltMetadata, "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("deriveSessionEncryptionKey() first call error = %v", err)
+	}
+	key2, err := deriveSessionEncryptionKey(sameSaltMetadata, "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("deriveSessionEncryptionKey() second call error = %v", err)
+	}
+	if !bytes.Equal(key1, key2) {
+		t.Fatal("deriveSessionEncryptionKey() returned different keys for the same metadata")
+	}
+
+	otherKey, err := deriveSessionEncryptionKey(otherSaltMetadata, "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("deriveSessionEncryptionKey() different salt error = %v", err)
+	}
+	if bytes.Equal(key1, otherKey) {
+		t.Fatal("deriveSessionEncryptionKey() returned equal keys for different salts")
+	}
+}
+
 func TestCommandRunnerListRejectsMismatchedServerOverride(t *testing.T) {
 	t.Parallel()
 
@@ -662,7 +731,7 @@ func TestCommandRunnerListRejectsMismatchedServerOverride(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout:       &stdout,
 		Stderr:       &stderr,
 		SessionStore: store,
@@ -708,7 +777,7 @@ func TestCommandRunnerDeleteVersionConflict(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	runner := NewCommandRunner(CommandRunnerConfig{
+	runner := newInsecureCommandRunner(CommandRunnerConfig{
 		Stdout:       &stdout,
 		Stderr:       &stderr,
 		SessionStore: store,
@@ -721,8 +790,8 @@ func TestCommandRunnerDeleteVersionConflict(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Fatalf("stdout = %q, want empty", stdout.String())
 	}
-	if stderr.String() != "version conflict\n" {
-		t.Fatalf("stderr = %q, want %q", stderr.String(), "version conflict\n")
+	if stderr.String() != insecureTLSWarningMessage+"\nversion conflict\n" {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\nversion conflict\n")
 	}
 }
 
@@ -730,20 +799,33 @@ func writeTestSession(t *testing.T, store *SessionStore, serverURL string) {
 	t.Helper()
 
 	if err := store.Write(Session{
-		Token:     "opaque-session-token",
-		ServerURL: serverURL,
+		Token:              "opaque-session-token",
+		ServerURL:          serverURL,
+		EncryptionMetadata: supportedTestEncryptionMetadata(),
 	}); err != nil {
 		t.Fatalf("Write() error = %v", err)
 	}
 }
 
-func decryptTestPayload(serverURL, password, ciphertext, nonce string) ([]byte, error) {
-	key, err := deriveSessionEncryptionKey(serverURL, password)
+func decryptTestPayload(metadata domain.EncryptionMetadata, password, ciphertext, nonce string) ([]byte, error) {
+	key, err := deriveSessionEncryptionKey(metadata, password)
 	if err != nil {
 		return nil, err
 	}
 
 	return appcrypto.DecryptEnvelope(ciphertext, nonce, key)
+}
+
+func writeTestSessionWithMetadata(t *testing.T, store *SessionStore, serverURL string, metadata domain.EncryptionMetadata) {
+	t.Helper()
+
+	if err := store.Write(Session{
+		Token:              "opaque-session-token",
+		ServerURL:          serverURL,
+		EncryptionMetadata: metadata,
+	}); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
 }
 
 func mustMarshalJSON(t *testing.T, value any) []byte {

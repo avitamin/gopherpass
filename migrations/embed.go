@@ -6,3 +6,8 @@ import _ "embed"
 //
 //go:embed 001_init.sql
 var Init001SQL string
+
+// UsersEncryptionSalt002SQL contains the additive migration for legacy users rows.
+//
+//go:embed 002_users_encryption_salt.sql
+var UsersEncryptionSalt002SQL string

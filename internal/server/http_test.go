@@ -83,7 +83,13 @@ func TestHandlerRegister(t *testing.T) {
 		createUser: func(_ context.Context, username, password string) (*User, error) {
 			gotUsername = username
 			gotPassword = password
-			return &User{ID: "usr_123"}, nil
+			return &User{
+				ID: "usr_123",
+				EncryptionMetadata: domain.EncryptionMetadata{
+					Version: domain.EncryptionMetadataVersionV1,
+					Salt:    "MDEyMzQ1Njc4OWFiY2RlZg",
+				},
+			}, nil
 		},
 	}, itemActions{})
 
@@ -106,6 +112,12 @@ func TestHandlerRegister(t *testing.T) {
 	if response.UserID != "usr_123" {
 		t.Fatalf("user_id = %q, want %q", response.UserID, "usr_123")
 	}
+	if response.EncryptionMetadata != (domain.EncryptionMetadata{
+		Version: domain.EncryptionMetadataVersionV1,
+		Salt:    "MDEyMzQ1Njc4OWFiY2RlZg",
+	}) {
+		t.Fatalf("encryption_metadata = %+v", response.EncryptionMetadata)
+	}
 }
 
 func TestHandlerRegisterRejectsInvalidRequest(t *testing.T) {
@@ -119,7 +131,43 @@ func TestHandlerRegisterRejectsInvalidRequest(t *testing.T) {
 	assertErrorResponse(t, recorder, http.StatusBadRequest, domain.ErrorCodeInvalidRequest)
 }
 
-func TestHandlerRegisterRejectsUsernameTaken(t *testing.T) {
+func TestHandlerRegisterRejectsShortPassword(t *testing.T) {
+	t.Parallel()
+
+	handler := newHandler(authActions{
+		createUser: func(context.Context, string, string) (*User, error) {
+			t.Fatal("createUser should not be called for a short registration password")
+			return nil, nil
+		},
+	}, itemActions{})
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"short"}`))
+
+	handler.ServeHTTP(recorder, request)
+
+	assertErrorResponse(t, recorder, http.StatusBadRequest, domain.ErrorCodeInvalidRequest)
+}
+
+func TestHandlerRegisterRejectsWhitespaceOnlyPassword(t *testing.T) {
+	t.Parallel()
+
+	handler := newHandler(authActions{
+		createUser: func(context.Context, string, string) (*User, error) {
+			t.Fatal("createUser should not be called for a whitespace-only registration password")
+			return nil, nil
+		},
+	}, itemActions{})
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"        "}`))
+
+	handler.ServeHTTP(recorder, request)
+
+	assertErrorResponse(t, recorder, http.StatusBadRequest, domain.ErrorCodeInvalidRequest)
+}
+
+func TestHandlerRegisterRejectsUsernameTakenWithoutRevealingExistence(t *testing.T) {
 	t.Parallel()
 
 	handler := newHandler(authActions{
@@ -129,11 +177,112 @@ func TestHandlerRegisterRejectsUsernameTaken(t *testing.T) {
 	}, itemActions{})
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"secret"}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"correct horse battery staple"}`))
 
 	handler.ServeHTTP(recorder, request)
 
-	assertErrorResponse(t, recorder, http.StatusConflict, domain.ErrorCodeUsernameTaken)
+	assertErrorResponse(t, recorder, http.StatusBadRequest, domain.ErrorCodeInvalidRequest)
+}
+
+func TestHandlerLoginResponsesAreUniformForUnknownAndExistingUsers(t *testing.T) {
+	t.Parallel()
+
+	handler := newHandler(authActions{
+		authenticateUser: func(context.Context, string, string) (*User, error) {
+			return nil, ErrInvalidCredentials
+		},
+	}, itemActions{})
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{name: "unknown user", body: `{"username":"unknown","password":"wrong"}`},
+		{name: "existing user", body: `{"username":"alice","password":"wrong"}`},
+	}
+
+	var firstResponse domain.ErrorResponse
+	for i, tc := range cases {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(tc.body))
+
+		handler.ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusUnauthorized {
+			t.Fatalf("%s status = %d, want %d", tc.name, recorder.Code, http.StatusUnauthorized)
+		}
+
+		var response domain.ErrorResponse
+		decodeResponseJSON(t, recorder, &response)
+
+		if response.Error != domain.ErrorCodeInvalidCredentials {
+			t.Fatalf("%s error code = %q, want %q", tc.name, response.Error, domain.ErrorCodeInvalidCredentials)
+		}
+		if response.Message == "" {
+			t.Fatalf("%s error message is empty", tc.name)
+		}
+
+		if i == 0 {
+			firstResponse = response
+			continue
+		}
+
+		if response != firstResponse {
+			t.Fatalf("login error response = %+v, want %+v", response, firstResponse)
+		}
+	}
+}
+
+func TestHandlerRegisterThrottlesRepeatedAttempts(t *testing.T) {
+	t.Parallel()
+
+	handler := newHandler(authActions{
+		createUser: func(context.Context, string, string) (*User, error) {
+			return nil, ErrUsernameTaken
+		},
+	}, itemActions{})
+
+	for i := 0; i < authThrottleLimit; i++ {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"correct horse battery staple"}`))
+
+		handler.ServeHTTP(recorder, request)
+
+		assertErrorResponse(t, recorder, http.StatusBadRequest, domain.ErrorCodeInvalidRequest)
+	}
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"correct horse battery staple"}`))
+
+	handler.ServeHTTP(recorder, request)
+
+	assertErrorResponse(t, recorder, http.StatusTooManyRequests, domain.ErrorCodeInvalidRequest)
+}
+
+func TestHandlerLoginThrottlesRepeatedAttempts(t *testing.T) {
+	t.Parallel()
+
+	handler := newHandler(authActions{
+		authenticateUser: func(context.Context, string, string) (*User, error) {
+			return nil, ErrInvalidCredentials
+		},
+	}, itemActions{})
+
+	for i := 0; i < authThrottleLimit; i++ {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"username":"alice","password":"wrong"}`))
+
+		handler.ServeHTTP(recorder, request)
+
+		assertErrorResponse(t, recorder, http.StatusUnauthorized, domain.ErrorCodeInvalidCredentials)
+	}
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"username":"alice","password":"wrong"}`))
+
+	handler.ServeHTTP(recorder, request)
+
+	assertErrorResponse(t, recorder, http.StatusTooManyRequests, domain.ErrorCodeInvalidRequest)
 }
 
 func TestHandlerLogin(t *testing.T) {
@@ -146,7 +295,13 @@ func TestHandlerLogin(t *testing.T) {
 				t.Fatalf("AuthenticateUser() args = (%q, %q)", username, password)
 			}
 
-			return &User{ID: "usr_123"}, nil
+			return &User{
+				ID: "usr_123",
+				EncryptionMetadata: domain.EncryptionMetadata{
+					Version: domain.EncryptionMetadataVersionV1,
+					Salt:    "MDEyMzQ1Njc4OWFiY2RlZg",
+				},
+			}, nil
 		},
 		createSession: func(_ context.Context, userID string) (*Session, error) {
 			if userID != "usr_123" {
@@ -178,6 +333,12 @@ func TestHandlerLogin(t *testing.T) {
 
 	if !response.ExpiresAt.Equal(expiresAt) {
 		t.Fatalf("expires_at = %v, want %v", response.ExpiresAt, expiresAt)
+	}
+	if response.EncryptionMetadata != (domain.EncryptionMetadata{
+		Version: domain.EncryptionMetadataVersionV1,
+		Salt:    "MDEyMzQ1Njc4OWFiY2RlZg",
+	}) {
+		t.Fatalf("encryption_metadata = %+v", response.EncryptionMetadata)
 	}
 }
 
@@ -214,7 +375,13 @@ func TestHandlerLoginHandlesSessionCreationFailure(t *testing.T) {
 
 	handler := newHandler(authActions{
 		authenticateUser: func(context.Context, string, string) (*User, error) {
-			return &User{ID: "usr_123"}, nil
+			return &User{
+				ID: "usr_123",
+				EncryptionMetadata: domain.EncryptionMetadata{
+					Version: domain.EncryptionMetadataVersionV1,
+					Salt:    "MDEyMzQ1Njc4OWFiY2RlZg",
+				},
+			}, nil
 		},
 		createSession: func(context.Context, string) (*Session, error) {
 			return nil, errors.New("boom")
@@ -326,7 +493,7 @@ func TestHandlerUsesJSONErrorsForInternalFailures(t *testing.T) {
 	}, itemActions{})
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"secret"}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"correct horse battery staple"}`))
 
 	handler.ServeHTTP(recorder, request)
 
@@ -728,6 +895,9 @@ func TestIntegrationNewHandlerAuthFlow(t *testing.T) {
 	if !strings.HasPrefix(registerResponse.UserID, "usr_") {
 		t.Fatalf("register user_id = %q, want prefix usr_", registerResponse.UserID)
 	}
+	if registerResponse.EncryptionMetadata.Version != domain.EncryptionMetadataVersionV1 || registerResponse.EncryptionMetadata.Salt == "" {
+		t.Fatalf("register encryption metadata = %+v", registerResponse.EncryptionMetadata)
+	}
 
 	loginRecorder := postRequest(t, httpServer.URL+"/api/v1/auth/login", domain.LoginRequest{
 		Username: "alice",
@@ -741,6 +911,9 @@ func TestIntegrationNewHandlerAuthFlow(t *testing.T) {
 	decodeHTTPResponseJSON(t, loginRecorder, &loginResponse)
 	if loginResponse.Token == "" {
 		t.Fatal("login token is empty")
+	}
+	if loginResponse.EncryptionMetadata != registerResponse.EncryptionMetadata {
+		t.Fatalf("login encryption metadata = %+v, want %+v", loginResponse.EncryptionMetadata, registerResponse.EncryptionMetadata)
 	}
 
 	logoutRecorder := postRequest(t, httpServer.URL+"/api/v1/auth/logout", nil, loginResponse.Token)
