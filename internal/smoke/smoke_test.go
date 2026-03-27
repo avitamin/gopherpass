@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	sharedconfig "github.com/avitamin/gopherspass/internal/config"
 	"github.com/avitamin/gopherspass/internal/domain"
 )
 
@@ -19,15 +20,15 @@ func TestLoadConfigUsesTestPostgresDSNFallback(t *testing.T) {
 
 	cfg, err := loadConfig(nil, func(key string) string {
 		switch key {
-		case envSmokeBinDir:
+		case sharedconfig.EnvSmokeBinDir:
 			return ""
-		case envSmokePostgresDSN:
+		case sharedconfig.EnvSmokePostgresDSN:
 			return ""
-		case envTestPostgresDSN:
+		case sharedconfig.EnvTestPostgresDSN:
 			return "postgres://fallback"
-		case envSmokeServerAddr:
+		case sharedconfig.EnvSmokeServerAddr:
 			return ""
-		case envSmokeTimeout:
+		case sharedconfig.EnvSmokeTimeout:
 			return "45s"
 		default:
 			return ""

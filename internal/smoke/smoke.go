@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -18,30 +17,15 @@ import (
 	"strings"
 	"time"
 
+	sharedconfig "github.com/avitamin/gopherspass/internal/config"
 	"github.com/avitamin/gopherspass/internal/domain"
 )
 
 const (
-	envSmokeBinDir      = "GOPHERSPASS_SMOKE_BIN_DIR"
-	envSmokePostgresDSN = "GOPHERSPASS_SMOKE_POSTGRES_DSN"
-	envSmokeServerAddr  = "GOPHERSPASS_SMOKE_SERVER_ADDR"
-	envSmokeTimeout     = "GOPHERSPASS_SMOKE_TIMEOUT"
-	envTestPostgresDSN  = "GOPHERSPASS_TEST_POSTGRES_DSN"
-
-	defaultBinDir  = "bin"
-	defaultTimeout = 2 * time.Minute
-
 	exitCodeSuccess = 0
 	exitCodeFailure = 1
 	exitCodeUsage   = 2
 )
-
-type Config struct {
-	BinDir      string
-	PostgresDSN string
-	ServerAddr  string
-	Timeout     time.Duration
-}
 
 func (c Config) CLIBinaryPath() string {
 	return filepath.Join(c.BinDir, "gopherspass")
@@ -123,55 +107,6 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	return exitCodeSuccess
 }
 
-func loadConfig(args []string, getenv func(string) string) (Config, error) {
-	flagSet := flag.NewFlagSet("gopherspass-smoke", flag.ContinueOnError)
-	flagSet.SetOutput(io.Discard)
-
-	defaultTimeoutValue := defaultTimeout
-	if raw := strings.TrimSpace(getenv(envSmokeTimeout)); raw != "" {
-		parsed, err := time.ParseDuration(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("parse %s: %w", envSmokeTimeout, err)
-		}
-		defaultTimeoutValue = parsed
-	}
-
-	cfg := Config{
-		BinDir:      firstNonEmpty(strings.TrimSpace(getenv(envSmokeBinDir)), defaultBinDir),
-		PostgresDSN: firstNonEmpty(strings.TrimSpace(getenv(envSmokePostgresDSN)), strings.TrimSpace(getenv(envTestPostgresDSN))),
-		ServerAddr:  strings.TrimSpace(getenv(envSmokeServerAddr)),
-		Timeout:     defaultTimeoutValue,
-	}
-
-	flagSet.StringVar(&cfg.BinDir, "bin-dir", cfg.BinDir, "directory containing built binaries")
-	flagSet.StringVar(&cfg.PostgresDSN, "postgres-dsn", cfg.PostgresDSN, "postgres DSN for the smoke server")
-	flagSet.StringVar(&cfg.ServerAddr, "server-addr", cfg.ServerAddr, "server listen address, defaults to an ephemeral local port")
-	flagSet.DurationVar(&cfg.Timeout, "timeout", cfg.Timeout, "overall smoke timeout")
-
-	if err := flagSet.Parse(args); err != nil {
-		return Config{}, err
-	}
-	if flagSet.NArg() != 0 {
-		return Config{}, errors.New("unexpected positional arguments")
-	}
-
-	cfg.BinDir = strings.TrimSpace(cfg.BinDir)
-	cfg.PostgresDSN = strings.TrimSpace(cfg.PostgresDSN)
-	cfg.ServerAddr = strings.TrimSpace(cfg.ServerAddr)
-
-	if cfg.BinDir == "" {
-		return Config{}, errors.New("bin dir is required")
-	}
-	if cfg.PostgresDSN == "" {
-		return Config{}, fmt.Errorf("postgres dsn is required; set --postgres-dsn, %s, or %s", envSmokePostgresDSN, envTestPostgresDSN)
-	}
-	if cfg.Timeout <= 0 {
-		return Config{}, errors.New("timeout must be greater than zero")
-	}
-
-	return cfg, nil
-}
-
 func artifactCheck(name, binaryPath string) Check {
 	return checkFunc{
 		name: name,
@@ -210,8 +145,8 @@ func serverCheck() Check {
 
 			cmd := exec.CommandContext(ctx, state.cfg.ServerBinaryPath())
 			cmd.Env = append(os.Environ(),
-				"GOPHERSPASS_POSTGRES_DSN="+state.cfg.PostgresDSN,
-				"GOPHERSPASS_SERVER_ADDR="+serverAddr,
+				sharedconfig.EnvPostgresDSN+"="+state.cfg.PostgresDSN,
+				sharedconfig.EnvServerAddr+"="+serverAddr,
 			)
 			cmd.Stdout = &state.serverLogs
 			cmd.Stderr = &state.serverLogs
@@ -424,36 +359,4 @@ func newSmokeCredentials() (string, string, error) {
 	password := "correct horse battery staple " + encoded
 
 	return username, password, nil
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
-}
-
-func wantsHelp(args []string) bool {
-	if len(args) == 0 {
-		return false
-	}
-
-	switch strings.TrimSpace(args[0]) {
-	case "help", "-h", "--help":
-		return true
-	default:
-		return false
-	}
-}
-
-func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: gopherspass-smoke [flags]")
-	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "flags:")
-	fmt.Fprintf(w, "  --bin-dir <path>        built binaries directory (env %s, default %s)\n", envSmokeBinDir, defaultBinDir)
-	fmt.Fprintf(w, "  --postgres-dsn <dsn>    postgres dsn (env %s, fallback %s)\n", envSmokePostgresDSN, envTestPostgresDSN)
-	fmt.Fprintf(w, "  --server-addr <addr>    listen addr for the smoke server (env %s, default ephemeral 127.0.0.1:0)\n", envSmokeServerAddr)
-	fmt.Fprintf(w, "  --timeout <duration>    suite timeout (env %s, default %s)\n", envSmokeTimeout, defaultTimeout)
 }

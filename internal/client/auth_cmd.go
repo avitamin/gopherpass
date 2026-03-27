@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	sharedconfig "github.com/avitamin/gopherspass/internal/config"
 	"github.com/avitamin/gopherspass/internal/domain"
 )
 
@@ -26,8 +27,6 @@ const (
 	exitCodeDecrypt         = 4
 	exitCodeVersionConflict = 5
 )
-
-const insecureTLSEnvVar = "GOPHERSPASS_ALLOW_INSECURE_TLS"
 
 var errTerminalNotSupported = errors.New("terminal input is not supported")
 var errSecurePasswordInputUnavailable = errors.New("secure password input is unavailable")
@@ -52,13 +51,6 @@ type CommandRunner struct {
 	sessionStore     *SessionStore
 	passwordReader   func(string) (string, error)
 	allowInsecureTLS bool
-}
-
-type commonFlags struct {
-	server   string
-	timeout  time.Duration
-	output   string
-	insecure bool
 }
 
 type versionOutput struct {
@@ -369,7 +361,16 @@ func (r *CommandRunner) runLogout(args []string, defaults commonFlags) int {
 		})
 	}
 
-	if err := validateAuthenticatedServerOverride(session.ServerURL, flags.server); err != nil {
+	sessionContext, err := session.Context()
+	if err != nil {
+		return r.fail(flags.output, cliError{
+			ExitCode: exitCodeError,
+			Code:     domain.ErrorCodeInternalError,
+			Message:  err.Error(),
+		})
+	}
+
+	if err := validateAuthenticatedServerOverride(sessionContext.ServerURL, flags.server); err != nil {
 		return r.fail(flags.output, cliError{
 			ExitCode: exitCodeUsage,
 			Code:     domain.ErrorCodeInvalidRequest,
@@ -378,11 +379,11 @@ func (r *CommandRunner) runLogout(args []string, defaults commonFlags) int {
 	}
 
 	apiClient, err := r.newAPIClient(commonFlags{
-		server:   session.ServerURL,
+		server:   sessionContext.ServerURL,
 		timeout:  flags.timeout,
 		output:   flags.output,
 		insecure: flags.insecure,
-	}, session.Token)
+	}, sessionContext.Token)
 	if err != nil {
 		return r.fail(flags.output, cliError{
 			ExitCode: exitCodeUsage,
@@ -418,80 +419,6 @@ func (r *CommandRunner) newAPIClient(flags commonFlags, token string) (*Client, 
 		WarningWriter:    r.stderr,
 		Token:            token,
 	})
-}
-
-func (r *CommandRunner) parseRootFlags(args []string) (commonFlags, []string, error) {
-	flags := commonFlags{
-		timeout: defaultTimeout,
-		output:  OutputText,
-	}
-
-	set := flag.NewFlagSet("gopherspass", flag.ContinueOnError)
-	set.SetOutput(io.Discard)
-	bindCommonFlags(set, &flags)
-	if err := set.Parse(args); err != nil {
-		return commonFlags{}, nil, err
-	}
-	if err := validateOutput(flags.output); err != nil {
-		return commonFlags{}, nil, err
-	}
-
-	return flags, set.Args(), nil
-}
-
-func parseCommandFlags(name string, args []string, defaults commonFlags, extra func(*flag.FlagSet)) (commonFlags, error) {
-	flags := defaults
-	set := flag.NewFlagSet(name, flag.ContinueOnError)
-	set.SetOutput(io.Discard)
-	bindCommonFlags(set, &flags)
-	if extra != nil {
-		extra(set)
-	}
-	if err := set.Parse(args); err != nil {
-		return commonFlags{}, err
-	}
-	if len(set.Args()) != 0 {
-		return commonFlags{}, fmt.Errorf("unexpected arguments: %s", strings.Join(set.Args(), " "))
-	}
-	if err := validateOutput(flags.output); err != nil {
-		return commonFlags{}, err
-	}
-
-	return flags, nil
-}
-
-func bindCommonFlags(set *flag.FlagSet, flags *commonFlags) {
-	set.StringVar(&flags.server, "server", flags.server, "server base URL")
-	set.DurationVar(&flags.timeout, "timeout", flags.timeout, "request timeout")
-	set.StringVar(&flags.output, "output", flags.output, "output format: text or json")
-	set.BoolVar(&flags.insecure, "insecure", flags.insecure, "disable TLS verification (requires GOPHERSPASS_ALLOW_INSECURE_TLS=1)")
-}
-
-func validateOutput(output string) error {
-	switch strings.ToLower(strings.TrimSpace(output)) {
-	case "", OutputText, OutputJSON:
-		return nil
-	default:
-		return fmt.Errorf("unsupported output format: %s", output)
-	}
-}
-
-func requestedOutput(args []string, defaultOutput string) string {
-	for i := 0; i < len(args); i++ {
-		argument := strings.TrimSpace(args[i])
-		switch {
-		case argument == "--output" && i+1 < len(args):
-			if normalizedOutput(args[i+1]) == OutputJSON {
-				return OutputJSON
-			}
-		case strings.HasPrefix(argument, "--output="):
-			if normalizedOutput(strings.TrimPrefix(argument, "--output=")) == OutputJSON {
-				return OutputJSON
-			}
-		}
-	}
-
-	return normalizedOutput(defaultOutput)
 }
 
 func (r *CommandRunner) writeOutput(output string, payload any, text string) int {
@@ -591,7 +518,7 @@ func (r *CommandRunner) printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  --server <url>       base server URL")
 	fmt.Fprintln(w, "  --timeout <duration> request timeout")
 	fmt.Fprintln(w, "  --output <format>    text or json")
-	fmt.Fprintf(w, "  --insecure           disable TLS verification (requires %s=1)\n", insecureTLSEnvVar)
+	fmt.Fprintf(w, "  --insecure           disable TLS verification (requires %s=1)\n", sharedconfig.EnvAllowInsecureTLS)
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "commands:")
 	fmt.Fprintln(w, "  version    print client version information")
@@ -603,15 +530,6 @@ func (r *CommandRunner) printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  add        create a new encrypted item")
 	fmt.Fprintln(w, "  update     update an existing encrypted item")
 	fmt.Fprintln(w, "  delete     delete an existing item")
-}
-
-func insecureTLSAllowedFromEnv() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(insecureTLSEnvVar))) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
 }
 
 func newPasswordReader(stdin io.Reader, promptWriter io.Writer) func(string) (string, error) {

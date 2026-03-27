@@ -514,8 +514,8 @@ func (r *CommandRunner) parseAddCommand(cliType string, args []string, defaults 
 	}
 }
 
-func (r *CommandRunner) newAuthenticatedClient(flags commonFlags) (*Client, *Session, *cliError) {
-	session, err := r.sessionStore.Read()
+func (r *CommandRunner) newAuthenticatedClient(flags commonFlags) (*Client, *SessionContext, *cliError) {
+	sessionState, err := r.sessionStore.Read()
 	if err != nil {
 		if errors.Is(err, ErrSessionNotFound) {
 			return nil, nil, &cliError{
@@ -532,27 +532,38 @@ func (r *CommandRunner) newAuthenticatedClient(flags commonFlags) (*Client, *Ses
 		}
 	}
 
-	if err := validateAuthenticatedServerOverride(session.ServerURL, flags.server); err != nil {
-		return nil, nil, &cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		}
-	}
-	if err := validateEncryptionMetadata(session.EncryptionMetadata); err != nil {
+	sessionContext, err := sessionState.Context()
+	if err != nil {
 		return nil, nil, &cliError{
 			ExitCode: exitCodeError,
 			Code:     domain.ErrorCodeInternalError,
 			Message:  err.Error(),
 		}
 	}
+	if sessionContext.EncryptionMetadata != (domain.EncryptionMetadata{}) {
+		if err := validateEncryptionMetadata(sessionContext.EncryptionMetadata); err != nil {
+			return nil, nil, &cliError{
+				ExitCode: exitCodeError,
+				Code:     domain.ErrorCodeInternalError,
+				Message:  err.Error(),
+			}
+		}
+	}
+
+	if err := validateAuthenticatedServerOverride(sessionContext.ServerURL, flags.server); err != nil {
+		return nil, nil, &cliError{
+			ExitCode: exitCodeUsage,
+			Code:     domain.ErrorCodeInvalidRequest,
+			Message:  err.Error(),
+		}
+	}
 
 	apiClient, err := r.newAPIClient(commonFlags{
-		server:   session.ServerURL,
+		server:   sessionContext.ServerURL,
 		timeout:  flags.timeout,
 		output:   flags.output,
 		insecure: flags.insecure,
-	}, session.Token)
+	}, sessionContext.Token)
 	if err != nil {
 		return nil, nil, &cliError{
 			ExitCode: exitCodeUsage,
@@ -561,7 +572,7 @@ func (r *CommandRunner) newAuthenticatedClient(flags commonFlags) (*Client, *Ses
 		}
 	}
 
-	return apiClient, session, nil
+	return apiClient, &sessionContext, nil
 }
 
 func validateAuthenticatedServerOverride(sessionServerURL, overrideServerURL string) error {

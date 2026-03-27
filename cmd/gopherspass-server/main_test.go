@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/avitamin/gopherspass/internal/buildinfo"
+	sharedconfig "github.com/avitamin/gopherspass/internal/config"
 	"github.com/avitamin/gopherspass/internal/domain"
 	"github.com/avitamin/gopherspass/internal/server"
 	_ "github.com/lib/pq"
@@ -52,8 +53,8 @@ func TestRunVersion(t *testing.T) {
 }
 
 func TestRunWithoutArgs(t *testing.T) {
-	t.Setenv(envPostgresDSN, "")
-	t.Setenv(envListenAddr, "")
+	t.Setenv(sharedconfig.EnvPostgresDSN, "")
+	t.Setenv(sharedconfig.EnvServerAddr, "")
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -67,14 +68,14 @@ func TestRunWithoutArgs(t *testing.T) {
 		t.Fatalf("stdout = %q, want empty", stdout.String())
 	}
 
-	if !strings.Contains(stderr.String(), envPostgresDSN) {
-		t.Fatalf("stderr = %q, want mention of %s", stderr.String(), envPostgresDSN)
+	if !strings.Contains(stderr.String(), sharedconfig.EnvPostgresDSN) {
+		t.Fatalf("stderr = %q, want mention of %s", stderr.String(), sharedconfig.EnvPostgresDSN)
 	}
 }
 
 func TestRunContextOpenStoreFailure(t *testing.T) {
-	t.Setenv(envPostgresDSN, "postgres://invalid dsn")
-	t.Setenv(envListenAddr, "")
+	t.Setenv(sharedconfig.EnvPostgresDSN, "postgres://invalid dsn")
+	t.Setenv(sharedconfig.EnvServerAddr, "")
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -97,7 +98,7 @@ func TestRunContextListenFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	t.Setenv(envPostgresDSN, createIsolatedTestDSN(t))
+	t.Setenv(sharedconfig.EnvPostgresDSN, createIsolatedTestDSN(t))
 
 	occupiedListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -105,7 +106,7 @@ func TestRunContextListenFailure(t *testing.T) {
 	}
 	defer occupiedListener.Close()
 
-	t.Setenv(envListenAddr, occupiedListener.Addr().String())
+	t.Setenv(sharedconfig.EnvServerAddr, occupiedListener.Addr().String())
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -144,8 +145,8 @@ func TestRunHelp(t *testing.T) {
 
 func TestLoadConfigFromEnv(t *testing.T) {
 	t.Run("uses default address", func(t *testing.T) {
-		t.Setenv(envPostgresDSN, "postgres://example")
-		t.Setenv(envListenAddr, "")
+		t.Setenv(sharedconfig.EnvPostgresDSN, "postgres://example")
+		t.Setenv(sharedconfig.EnvServerAddr, "")
 
 		cfg, err := loadConfigFromEnv()
 		if err != nil {
@@ -162,8 +163,8 @@ func TestLoadConfigFromEnv(t *testing.T) {
 	})
 
 	t.Run("uses explicit address", func(t *testing.T) {
-		t.Setenv(envPostgresDSN, "postgres://example")
-		t.Setenv(envListenAddr, "127.0.0.1:9000")
+		t.Setenv(sharedconfig.EnvPostgresDSN, "postgres://example")
+		t.Setenv(sharedconfig.EnvServerAddr, "127.0.0.1:9000")
 
 		cfg, err := loadConfigFromEnv()
 		if err != nil {
@@ -221,16 +222,6 @@ func TestNewHTTPServerUsesDefensiveDefaults(t *testing.T) {
 
 	if httpServer.MaxHeaderBytes != serverMaxHeaderBytes {
 		t.Fatalf("MaxHeaderBytes = %d, want %d", httpServer.MaxHeaderBytes, serverMaxHeaderBytes)
-	}
-}
-
-func TestStringsOrDefault(t *testing.T) {
-	if got := stringsOrDefault("", "fallback"); got != "fallback" {
-		t.Fatalf("stringsOrDefault() = %q, want %q", got, "fallback")
-	}
-
-	if got := stringsOrDefault("value", "fallback"); got != "value" {
-		t.Fatalf("stringsOrDefault() = %q, want %q", got, "value")
 	}
 }
 
