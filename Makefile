@@ -14,8 +14,10 @@ POSTGRES_PASSWORD ?= postgres
 POSTGRES_PORT ?= 5433
 
 GOPHERSPASS_TEST_POSTGRES_DSN ?= postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@127.0.0.1:$(POSTGRES_PORT)/$(POSTGRES_DB)?sslmode=disable
+GOPHERSPASS_SMOKE_POSTGRES_DSN ?= $(GOPHERSPASS_TEST_POSTGRES_DSN)
+GOPHERSPASS_SMOKE_TIMEOUT ?= 2m
 
-.PHONY: help dev-up dev-down dev-logs dev-ps db-wait db-reset test test-unit test-integration build fmt
+.PHONY: help dev-up dev-down dev-logs dev-ps db-wait db-reset test test-unit test-integration build smoke smoke-ci fmt
 
 help:
 	@printf "%s\n" \
@@ -27,7 +29,9 @@ help:
 		"  make db-wait            - wait until PostgreSQL is healthy" \
 		"  make db-reset           - recreate PostgreSQL volume from scratch" \
 		"  make fmt                - run gofmt on the repo" \
-		"  make build              - build CLI and server binaries into $(BIN_DIR)/" \
+		"  make build              - build CLI, server, and smoke binaries into $(BIN_DIR)/" \
+		"  make smoke              - run the smoke binary against local PostgreSQL" \
+		"  make smoke-ci           - run the smoke binary against an existing PostgreSQL" \
 		"  make test               - run the full go test ./... suite" \
 		"  make test-unit          - currently same as make test (go test ./...)" \
 		"  make test-integration   - start PostgreSQL and rerun server integration tests"
@@ -67,6 +71,16 @@ build:
 		-X github.com/avitamin/gopherspass/internal/buildinfo.Version=$(VERSION) \
 		-X github.com/avitamin/gopherspass/internal/buildinfo.BuildDate=$(BUILD_DATE)" \
 		-o "$(BIN_DIR)/gopherspass-server" ./cmd/gopherspass-server
+	GOCACHE="$(GO_BUILD_CACHE)" GOMODCACHE="$(GO_MOD_CACHE)" $(GO) build -ldflags "\
+		-X github.com/avitamin/gopherspass/internal/buildinfo.Version=$(VERSION) \
+		-X github.com/avitamin/gopherspass/internal/buildinfo.BuildDate=$(BUILD_DATE)" \
+		-o "$(BIN_DIR)/gopherspass-smoke" ./cmd/gopherspass-smoke
+
+smoke: build db-wait
+	GOPHERSPASS_SMOKE_POSTGRES_DSN="$(GOPHERSPASS_SMOKE_POSTGRES_DSN)" GOPHERSPASS_SMOKE_TIMEOUT="$(GOPHERSPASS_SMOKE_TIMEOUT)" "./$(BIN_DIR)/gopherspass-smoke"
+
+smoke-ci: build
+	GOPHERSPASS_SMOKE_POSTGRES_DSN="$(GOPHERSPASS_SMOKE_POSTGRES_DSN)" GOPHERSPASS_SMOKE_TIMEOUT="$(GOPHERSPASS_SMOKE_TIMEOUT)" "./$(BIN_DIR)/gopherspass-smoke"
 
 test: test-unit
 

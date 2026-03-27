@@ -2,9 +2,10 @@
 
 Gopherspass — клиент-серверный менеджер секретов на Go в одном репозитории и одном Go-модуле.
 
-В репозитории есть два бинаря:
+В репозитории есть три бинаря:
 - `gopherspass` — CLI-клиент из [`main.go`](/home/avi/GoProjects/gopherspass/main.go)
 - `gopherspass-server` — HTTP-сервер из [`cmd/gopherspass-server/main.go`](/home/avi/GoProjects/gopherspass/cmd/gopherspass-server/main.go)
+- `gopherspass-smoke` — runtime smoke-check harness из [`main.go`](/home/avi/GoProjects/gopherspass/cmd/gopherspass-smoke/main.go)
 
 Основные пакеты:
 - `internal/client` — CLI-команды, HTTP-клиент, локальная сессия
@@ -28,4 +29,3 @@ Gopherspass — клиент-серверный менеджер секрето�
 - Схема данных: `migrations/*.sql`
 - Runtime env vars: `gopherspass-server help`, `Makefile`, `.env.example`
 - Архитектурные решения: `docs/adr/`
-

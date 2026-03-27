@@ -49,6 +49,8 @@ go run . version
 make build
 ./bin/gopherspass version
 ./bin/gopherspass-server version
+./bin/gopherspass-smoke help
+make smoke
 go test ./...
 go test ./... -cover
 ```
@@ -70,10 +72,13 @@ make test-integration
 - `make dev-up` поднимает PostgreSQL 16 в Docker.
 - `make dev-down` останавливает локальное окружение.
 - `make db-reset` пересоздаёт volume БД с нуля.
-- `make build` собирает `./bin/gopherspass` и `./bin/gopherspass-server`.
+- `make build` собирает `./bin/gopherspass`, `./bin/gopherspass-server` и `./bin/gopherspass-smoke`.
+- `make smoke` поднимает локальный PostgreSQL при необходимости и запускает runtime smoke binary.
+- `make smoke-ci` запускает runtime smoke binary против уже доступного PostgreSQL.
 - `make test` в текущем Makefile вызывает `go test ./...`, то есть запускает весь доступный набор тестов.
 - `make test-unit` в текущем Makefile также вызывает `go test ./...`.
 - `make test-integration` поднимает Postgres и запускает серверные интеграционные тесты из `./internal/server`.
+- `./bin/gopherspass-smoke help` печатает флаги и env vars для smoke binary.
 - `go run ./cmd/gopherspass-server help` печатает доступные server runtime env vars.
 - `go run . help` печатает CLI-команды и глобальные флаги.
 
@@ -86,9 +91,14 @@ make test-integration
 - `GOPHERSPASS_POSTGRES_DSN`
 - `GOPHERSPASS_SERVER_ADDR`
 - `GOPHERSPASS_TEST_POSTGRES_DSN`
+- `GOPHERSPASS_SMOKE_POSTGRES_DSN`
+- `GOPHERSPASS_SMOKE_SERVER_ADDR`
+- `GOPHERSPASS_SMOKE_TIMEOUT`
 
 По умолчанию интеграционные тесты используют DSN:
 
 ```text
 postgres://postgres:postgres@127.0.0.1:5433/postgres?sslmode=disable
 ```
+
+Smoke binary по умолчанию использует тот же DSN через fallback на `GOPHERSPASS_TEST_POSTGRES_DSN`, а для auth smoke генерирует уникальный username на каждый запуск, поэтому `make smoke` можно безопасно запускать повторно против одной и той же локальной БД.

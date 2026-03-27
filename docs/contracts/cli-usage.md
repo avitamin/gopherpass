@@ -93,13 +93,16 @@ go run . version
 make build
 ./bin/gopherspass version
 ./bin/gopherspass-server version
+./bin/gopherspass-smoke help
+make smoke
 go test ./...
 go test ./... -cover
 ```
 
-`make build` собирает два бинарника в `bin/`:
+`make build` собирает три бинарника в `bin/`:
 - `./bin/gopherspass`
 - `./bin/gopherspass-server`
+- `./bin/gopherspass-smoke`
 
 ### Полный ручной CLI smoke flow
 
