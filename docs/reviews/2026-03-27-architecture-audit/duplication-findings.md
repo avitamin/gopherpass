@@ -9,6 +9,7 @@ Included severities:
 
 - Severity: `high`
 - Area: `item-type-handling`
+- Status: `addressed` by centralized item type descriptors in `internal/client/item_type_registry.go` and shared type validation in `internal/domain/item.go`
 
 Summary:
 The same business concept, item type handling, is implemented in multiple places in the CLI and server. Adding or changing an item type requires coordinated edits across parsing, decoding, update logic, formatting, and server-side validation.
@@ -53,6 +54,7 @@ Extract shared endpoint descriptors or a small contract package that centralizes
 
 - Severity: `medium`
 - Area: `encryption-metadata`
+- Status: `open`
 
 Summary:
 Validation of encryption metadata version and salt presence is implemented more than once, with nearly identical rules and messages.
