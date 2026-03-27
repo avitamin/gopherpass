@@ -270,17 +270,11 @@ func decodeAPIError(response *http.Response) error {
 }
 
 func decodeJSONResponse(body io.Reader, target any) error {
-	decoder := json.NewDecoder(body)
-	decoder.DisallowUnknownFields()
-
-	if err := decoder.Decode(target); err != nil {
-		return err
-	}
-
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		if err == nil {
+	if err := domain.DecodeStrictJSON(body, target); err != nil {
+		if errors.Is(err, domain.ErrExtraJSONValues) {
 			return errors.New("response body must contain a single JSON object")
 		}
+
 		return err
 	}
 

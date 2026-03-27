@@ -71,6 +71,7 @@ Move encryption metadata validation into a shared domain-level helper with one c
 
 - Severity: `medium`
 - Area: `json-decoding`
+- Status: `addressed` by shared strict JSON decoder helpers in `internal/domain/json.go`
 
 Summary:
 Multiple packages implement their own strict JSON decoding with unknown-field rejection and single-object enforcement.

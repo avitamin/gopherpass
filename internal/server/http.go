@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -553,15 +552,12 @@ func decodeJSON(r *http.Request, dst any) error {
 		return errors.New("request body is required")
 	}
 
-	decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
-	decoder.DisallowUnknownFields()
+	if err := domain.DecodeStrictJSONLimit(r.Body, 1<<20, dst); err != nil {
+		if errors.Is(err, domain.ErrExtraJSONValues) {
+			return errors.New("request body must contain a single JSON object")
+		}
 
-	if err := decoder.Decode(dst); err != nil {
 		return errors.New("request body must be valid JSON")
-	}
-
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		return errors.New("request body must contain a single JSON object")
 	}
 
 	return nil

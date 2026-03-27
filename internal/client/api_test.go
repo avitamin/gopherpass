@@ -423,6 +423,44 @@ func TestClientReturnsStructuredAPIError(t *testing.T) {
 	}
 }
 
+func TestClientRejectsResponseWithUnknownFields(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[],"unexpected":true}`))
+	}))
+	t.Cleanup(server.Close)
+
+	client := newTestClient(t, server.URL, server.Client(), "opaque-session-token")
+	_, err := client.ListItems(context.Background())
+	if err == nil {
+		t.Fatal("ListItems() error = nil, want decode error")
+	}
+	if !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("ListItems() error = %q, want unknown field", err)
+	}
+}
+
+func TestClientRejectsResponseWithMultipleJSONObjects(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[]}{"items":[]}`))
+	}))
+	t.Cleanup(server.Close)
+
+	client := newTestClient(t, server.URL, server.Client(), "opaque-session-token")
+	_, err := client.ListItems(context.Background())
+	if err == nil {
+		t.Fatal("ListItems() error = nil, want decode error")
+	}
+	if !strings.Contains(err.Error(), "single JSON object") {
+		t.Fatalf("ListItems() error = %q, want single JSON object message", err)
+	}
+}
+
 func TestClientReturnsHTTPStatusWhenErrorBodyIsNotJSON(t *testing.T) {
 	t.Parallel()
 

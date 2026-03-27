@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/avitamin/gopherspass/internal/domain"
@@ -150,5 +151,65 @@ func TestSessionStorePathUsesUserConfigDir(t *testing.T) {
 	want := filepath.Join(configDir, sessionDirName, sessionFileName)
 	if got != want {
 		t.Fatalf("Path() = %q, want %q", got, want)
+	}
+}
+
+func TestSessionStoreReadRejectsUnknownFields(t *testing.T) {
+	t.Parallel()
+
+	configDir := t.TempDir()
+	store := &SessionStore{
+		configDir: func() (string, error) {
+			return configDir, nil
+		},
+	}
+
+	sessionPath, err := store.Path()
+	if err != nil {
+		t.Fatalf("Path() error = %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(sessionPath), 0o700); err != nil {
+		t.Fatalf("MkdirAll() error = %v", err)
+	}
+	if err := os.WriteFile(sessionPath, []byte(`{"token":"token","server_url":"https://vault.example.test","encryption_metadata":{"version":1,"salt":"c2FsdA=="},"extra":true}`), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	_, err = store.Read()
+	if err == nil {
+		t.Fatal("Read() error = nil, want decode error")
+	}
+	if !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("Read() error = %q, want unknown field", err)
+	}
+}
+
+func TestSessionStoreReadRejectsMultipleJSONObjects(t *testing.T) {
+	t.Parallel()
+
+	configDir := t.TempDir()
+	store := &SessionStore{
+		configDir: func() (string, error) {
+			return configDir, nil
+		},
+	}
+
+	sessionPath, err := store.Path()
+	if err != nil {
+		t.Fatalf("Path() error = %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(sessionPath), 0o700); err != nil {
+		t.Fatalf("MkdirAll() error = %v", err)
+	}
+	if err := os.WriteFile(sessionPath, []byte(`{"token":"token","server_url":"https://vault.example.test","encryption_metadata":{"version":1,"salt":"c2FsdA=="}}{"token":"other"}`), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	_, err = store.Read()
+	if err == nil {
+		t.Fatal("Read() error = nil, want decode error")
+	}
+	if err.Error() != "session file must contain a single JSON object" {
+		t.Fatalf("Read() error = %q, want single JSON object message", err)
 	}
 }
