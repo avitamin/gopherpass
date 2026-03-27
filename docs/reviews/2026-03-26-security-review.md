@@ -93,7 +93,7 @@ No confirmed critical findings in the reviewed repository snapshot.
 
 ### M-03. Supply-chain verification is manual; no in-repo CI/CD security controls are visible
 
-- Description: The repository pins `go 1.25.4` and a small dependency set, but the repository snapshot contains no CI workflow files, no `govulncheck` integration, and no secret-scanning or dependency-update automation.
+- Description: The repository pins `go 1.26.0` and a small dependency set, but the repository snapshot contains no CI workflow files, no `govulncheck` integration, and no secret-scanning or dependency-update automation.
 - Where found:
   - Toolchain and modules: `go.mod:1-8`
   - Repository-level workflow/config review found only `docker-compose.yml` and no CI manifests

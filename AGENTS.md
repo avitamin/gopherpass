@@ -15,7 +15,7 @@
 - `go run . help` shows CLI commands; `go run ./cmd/gopherspass-server help` prints server runtime env vars.
 
 ## Coding Style & Naming Conventions
-Target Go `1.25.4`. Run `gofmt` or `make fmt` before submitting changes. Follow standard Go style: tabs for indentation, mixedCaps for exported names, lowerCamelCase for unexported helpers, and table-driven tests where practical. Keep package boundaries aligned with responsibilities already used in `internal/client`, `internal/server`, and `internal/crypto`.
+Target Go `1.26.0`. Run `gofmt` or `make fmt` before submitting changes. Follow standard Go style: tabs for indentation, mixedCaps for exported names, lowerCamelCase for unexported helpers, and table-driven tests where practical. Keep package boundaries aligned with responsibilities already used in `internal/client`, `internal/server`, and `internal/crypto`.
 
 ## Testing Guidelines
 Place tests next to the code they cover and use the standard `testing` package. Name tests `TestXxxBehavior`, for example `TestHandlerHealthz` or `TestCommandRunnerGetDecryptsAfterFetch`. Prefer `t.Parallel()` for independent cases. Run `make test` before every PR; use `make test-integration` for changes touching storage, HTTP handlers, or migrations.
