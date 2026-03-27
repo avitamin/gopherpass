@@ -66,71 +66,47 @@ func (f updateItemFlags) hasChanges() bool {
 }
 
 func (r *CommandRunner) runList(args []string, defaults commonFlags) int {
-	requestedOutput := requestedOutput(args, defaults.output)
-	flags, err := parseCommandFlags("list", args, defaults, nil)
-	if err != nil {
-		return r.fail(requestedOutput, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		})
-	}
+	return r.runAuthenticatedCommand("list", args, defaults, nil, nil, func(flags commonFlags, apiClient *Client, _ *SessionContext) int {
+		response, err := apiClient.ListItems(context.Background())
+		if err != nil {
+			return r.fail(flags.output, r.mapCommandError(err))
+		}
 
-	apiClient, _, cliErr := r.newAuthenticatedClient(flags)
-	if cliErr != nil {
-		return r.fail(flags.output, *cliErr)
-	}
-
-	response, err := apiClient.ListItems(context.Background())
-	if err != nil {
-		return r.fail(flags.output, r.mapCommandError(err))
-	}
-
-	return r.writeOutput(flags.output, response, formatListItemsText(response.Items))
+		return r.writeOutput(flags.output, response, formatListItemsText(response.Items))
+	})
 }
 
 func (r *CommandRunner) runGet(args []string, defaults commonFlags) int {
 	var itemID string
-	requestedOutput := requestedOutput(args, defaults.output)
-	flags, err := parseCommandFlags("get", args, defaults, func(set *flag.FlagSet) {
-		set.StringVar(&itemID, "id", "", "item id")
-	})
-	if err != nil {
-		return r.fail(requestedOutput, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		})
-	}
-	if strings.TrimSpace(itemID) == "" {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  "item id is required",
-		})
-	}
+	return r.runAuthenticatedCommand(
+		"get",
+		args,
+		defaults,
+		func(set *flag.FlagSet) {
+			set.StringVar(&itemID, "id", "", "item id")
+		},
+		func(commonFlags) *cliError {
+			return requiredValueCLIError(itemID, "item id")
+		},
+		func(flags commonFlags, apiClient *Client, session *SessionContext) int {
+			password, cliErr := r.readSecret("master password: ", flags.output)
+			if cliErr != nil {
+				return r.fail(flags.output, *cliErr)
+			}
 
-	apiClient, session, cliErr := r.newAuthenticatedClient(flags)
-	if cliErr != nil {
-		return r.fail(flags.output, *cliErr)
-	}
+			envelope, err := apiClient.GetItem(context.Background(), itemID)
+			if err != nil {
+				return r.fail(flags.output, r.mapCommandError(err))
+			}
 
-	password, cliErr := r.readSecret("master password: ", flags.output)
-	if cliErr != nil {
-		return r.fail(flags.output, *cliErr)
-	}
+			item, cliErr := decryptItemWithPassword(session.EncryptionMetadata, envelope, password)
+			if cliErr != nil {
+				return r.fail(flags.output, *cliErr)
+			}
 
-	envelope, err := apiClient.GetItem(context.Background(), itemID)
-	if err != nil {
-		return r.fail(flags.output, r.mapCommandError(err))
-	}
-
-	item, cliErr := decryptItemWithPassword(session.EncryptionMetadata, envelope, password)
-	if cliErr != nil {
-		return r.fail(flags.output, *cliErr)
-	}
-
-	return r.writeOutput(flags.output, item, formatItemText(item))
+			return r.writeOutput(flags.output, item, formatItemText(item))
+		},
+	)
 }
 
 func (r *CommandRunner) runAdd(args []string, defaults commonFlags) int {
@@ -179,129 +155,101 @@ func (r *CommandRunner) runAdd(args []string, defaults commonFlags) int {
 
 func (r *CommandRunner) runUpdate(args []string, defaults commonFlags) int {
 	var update updateItemFlags
-	requestedOutput := requestedOutput(args, defaults.output)
-	flags, err := parseCommandFlags("update", args, defaults, func(set *flag.FlagSet) {
-		set.StringVar(&update.id, "id", "", "item id")
-		set.Var(&update.title, "title", "title")
-		set.Var(&update.login, "login", "login")
-		set.Var(&update.password, "password", "password")
-		set.Var(&update.meta, "meta", "meta")
-		set.Var(&update.content, "content", "content")
-		set.Var(&update.number, "number", "number")
-		set.Var(&update.holder, "holder", "holder")
-		set.Var(&update.expiry, "expiry", "expiry")
-		set.Var(&update.cvv, "cvv", "cvv")
-		set.Var(&update.path, "path", "path")
-	})
-	if err != nil {
-		return r.fail(requestedOutput, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		})
-	}
-	if strings.TrimSpace(update.id) == "" {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  "item id is required",
-		})
-	}
-	if !update.hasChanges() {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  "at least one field must be provided",
-		})
-	}
+	return r.runAuthenticatedCommand(
+		"update",
+		args,
+		defaults,
+		func(set *flag.FlagSet) {
+			set.StringVar(&update.id, "id", "", "item id")
+			set.Var(&update.title, "title", "title")
+			set.Var(&update.login, "login", "login")
+			set.Var(&update.password, "password", "password")
+			set.Var(&update.meta, "meta", "meta")
+			set.Var(&update.content, "content", "content")
+			set.Var(&update.number, "number", "number")
+			set.Var(&update.holder, "holder", "holder")
+			set.Var(&update.expiry, "expiry", "expiry")
+			set.Var(&update.cvv, "cvv", "cvv")
+			set.Var(&update.path, "path", "path")
+		},
+		func(commonFlags) *cliError {
+			if cliErr := requiredValueCLIError(update.id, "item id"); cliErr != nil {
+				return cliErr
+			}
+			if !update.hasChanges() {
+				return usageCLIError("at least one field must be provided")
+			}
+			return nil
+		},
+		func(flags commonFlags, apiClient *Client, session *SessionContext) int {
+			password, cliErr := r.readSecret("master password: ", flags.output)
+			if cliErr != nil {
+				return r.fail(flags.output, *cliErr)
+			}
 
-	apiClient, session, cliErr := r.newAuthenticatedClient(flags)
-	if cliErr != nil {
-		return r.fail(flags.output, *cliErr)
-	}
+			envelope, err := apiClient.GetItem(context.Background(), update.id)
+			if err != nil {
+				return r.fail(flags.output, r.mapCommandError(err))
+			}
 
-	password, cliErr := r.readSecret("master password: ", flags.output)
-	if cliErr != nil {
-		return r.fail(flags.output, *cliErr)
-	}
+			item, cliErr := decryptItemWithPassword(session.EncryptionMetadata, envelope, password)
+			if cliErr != nil {
+				return r.fail(flags.output, *cliErr)
+			}
 
-	envelope, err := apiClient.GetItem(context.Background(), update.id)
-	if err != nil {
-		return r.fail(flags.output, r.mapCommandError(err))
-	}
+			plaintext, err := buildUpdatedPayload(item, update)
+			if err != nil {
+				return r.fail(flags.output, *usageCLIError(err.Error()))
+			}
 
-	item, cliErr := decryptItemWithPassword(session.EncryptionMetadata, envelope, password)
-	if cliErr != nil {
-		return r.fail(flags.output, *cliErr)
-	}
+			ciphertext, nonce, cliErr := encryptItemPayload(session.EncryptionMetadata, password, plaintext)
+			if cliErr != nil {
+				return r.fail(flags.output, *cliErr)
+			}
 
-	plaintext, err := buildUpdatedPayload(item, update)
-	if err != nil {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		})
-	}
+			response, err := apiClient.UpdateItem(context.Background(), update.id, domain.UpdateItemRequest{
+				Type:       item.Type,
+				Ciphertext: ciphertext,
+				Nonce:      nonce,
+				Version:    item.Version,
+			})
+			if err != nil {
+				return r.fail(flags.output, r.mapCommandError(err))
+			}
 
-	ciphertext, nonce, cliErr := encryptItemPayload(session.EncryptionMetadata, password, plaintext)
-	if cliErr != nil {
-		return r.fail(flags.output, *cliErr)
-	}
-
-	response, err := apiClient.UpdateItem(context.Background(), update.id, domain.UpdateItemRequest{
-		Type:       item.Type,
-		Ciphertext: ciphertext,
-		Nonce:      nonce,
-		Version:    item.Version,
-	})
-	if err != nil {
-		return r.fail(flags.output, r.mapCommandError(err))
-	}
-
-	return r.writeOutput(flags.output, newUpdatedItemOutput(response), formatUpdatedItemText(response.ID, response.Version))
+			return r.writeOutput(flags.output, newUpdatedItemOutput(response), formatUpdatedItemText(response.ID, response.Version))
+		},
+	)
 }
 
 func (r *CommandRunner) runDelete(args []string, defaults commonFlags) int {
 	var itemID string
 	var version int64
-	requestedOutput := requestedOutput(args, defaults.output)
-	flags, err := parseCommandFlags("delete", args, defaults, func(set *flag.FlagSet) {
-		set.StringVar(&itemID, "id", "", "item id")
-		set.Int64Var(&version, "version", 0, "item version")
-	})
-	if err != nil {
-		return r.fail(requestedOutput, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		})
-	}
-	if strings.TrimSpace(itemID) == "" {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  "item id is required",
-		})
-	}
-	if version < 1 {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  "item version is required",
-		})
-	}
+	return r.runAuthenticatedCommand(
+		"delete",
+		args,
+		defaults,
+		func(set *flag.FlagSet) {
+			set.StringVar(&itemID, "id", "", "item id")
+			set.Int64Var(&version, "version", 0, "item version")
+		},
+		func(commonFlags) *cliError {
+			if cliErr := requiredValueCLIError(itemID, "item id"); cliErr != nil {
+				return cliErr
+			}
+			if version < 1 {
+				return usageCLIError("item version is required")
+			}
+			return nil
+		},
+		func(flags commonFlags, apiClient *Client, _ *SessionContext) int {
+			if err := apiClient.DeleteItem(context.Background(), itemID, version); err != nil {
+				return r.fail(flags.output, r.mapCommandError(err))
+			}
 
-	apiClient, _, cliErr := r.newAuthenticatedClient(flags)
-	if cliErr != nil {
-		return r.fail(flags.output, *cliErr)
-	}
-
-	if err := apiClient.DeleteItem(context.Background(), itemID, version); err != nil {
-		return r.fail(flags.output, r.mapCommandError(err))
-	}
-
-	return r.writeOutput(flags.output, newDeletedItemOutput(itemID), formatDeletedItemText())
+			return r.writeOutput(flags.output, newDeletedItemOutput(itemID), formatDeletedItemText())
+		},
+	)
 }
 
 func (r *CommandRunner) parseAddCommand(cliType string, args []string, defaults commonFlags) (commonFlags, []byte, string, *cliError) {
@@ -326,44 +274,24 @@ func (r *CommandRunner) newAuthenticatedClient(flags commonFlags) (*Client, *Ses
 	sessionState, err := r.sessionStore.Read()
 	if err != nil {
 		if errors.Is(err, ErrSessionNotFound) {
-			return nil, nil, &cliError{
-				ExitCode: exitCodeAuth,
-				Code:     domain.ErrorCodeUnauthorized,
-				Message:  "no active session",
-			}
+			return nil, nil, authCLIError("no active session")
 		}
 
-		return nil, nil, &cliError{
-			ExitCode: exitCodeError,
-			Code:     domain.ErrorCodeInternalError,
-			Message:  "failed to read session",
-		}
+		return nil, nil, internalCLIError("failed to read session")
 	}
 
 	sessionContext, err := sessionState.Context()
 	if err != nil {
-		return nil, nil, &cliError{
-			ExitCode: exitCodeError,
-			Code:     domain.ErrorCodeInternalError,
-			Message:  err.Error(),
-		}
+		return nil, nil, internalCLIError(err.Error())
 	}
 	if sessionContext.EncryptionMetadata != (domain.EncryptionMetadata{}) {
 		if err := validateEncryptionMetadata(sessionContext.EncryptionMetadata); err != nil {
-			return nil, nil, &cliError{
-				ExitCode: exitCodeError,
-				Code:     domain.ErrorCodeInternalError,
-				Message:  err.Error(),
-			}
+			return nil, nil, internalCLIError(err.Error())
 		}
 	}
 
 	if err := validateAuthenticatedServerOverride(sessionContext.ServerURL, flags.server); err != nil {
-		return nil, nil, &cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		}
+		return nil, nil, usageCLIError(err.Error())
 	}
 
 	apiClient, err := r.newAPIClient(commonFlags{
@@ -373,11 +301,7 @@ func (r *CommandRunner) newAuthenticatedClient(flags commonFlags) (*Client, *Ses
 		insecure: flags.insecure,
 	}, sessionContext.Token)
 	if err != nil {
-		return nil, nil, &cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		}
+		return nil, nil, usageCLIError(err.Error())
 	}
 
 	return apiClient, &sessionContext, nil

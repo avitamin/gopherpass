@@ -91,6 +91,7 @@ Introduce small shared helpers for strict JSON decoding where behavior should ma
 
 - Severity: `medium`
 - Area: `cli-command-orchestration`
+- Status: `addressed` by shared command pipeline helpers in `internal/client/command_pipeline.go`
 
 Summary:
 Many CLI commands repeat the same sequence: parse flags, validate input, build client, map errors, and write output. The flows are structurally similar but remain handwritten for each command.
