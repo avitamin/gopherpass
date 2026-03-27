@@ -17,12 +17,6 @@ import (
 )
 
 const (
-	pathHealthz      = "/healthz"
-	pathAuthRegister = "/api/v1/auth/register"
-	pathAuthLogin    = "/api/v1/auth/login"
-	pathAuthLogout   = "/api/v1/auth/logout"
-	pathItems        = "/api/v1/items"
-
 	authThrottleLimit           = 5
 	authThrottleWindow          = time.Minute
 	registrationPasswordMinimum = 8
@@ -80,34 +74,34 @@ func newHandler(auth authActions, items itemActions) http.Handler {
 
 func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
-	case pathHealthz:
-		if r.Method != http.MethodGet {
-			h.writeMethodNotAllowed(w, http.MethodGet)
+	case domain.HealthzEndpoint.Path:
+		if r.Method != domain.HealthzEndpoint.Method {
+			h.writeMethodNotAllowed(w, domain.HealthzEndpoint.Method)
 			return
 		}
 		h.handleHealthz(w)
-	case pathAuthRegister:
-		if r.Method != http.MethodPost {
-			h.writeMethodNotAllowed(w, http.MethodPost)
+	case domain.RegisterEndpoint.Path:
+		if r.Method != domain.RegisterEndpoint.Method {
+			h.writeMethodNotAllowed(w, domain.RegisterEndpoint.Method)
 			return
 		}
 		h.handleRegister(w, r)
-	case pathAuthLogin:
-		if r.Method != http.MethodPost {
-			h.writeMethodNotAllowed(w, http.MethodPost)
+	case domain.LoginEndpoint.Path:
+		if r.Method != domain.LoginEndpoint.Method {
+			h.writeMethodNotAllowed(w, domain.LoginEndpoint.Method)
 			return
 		}
 		h.handleLogin(w, r)
-	case pathAuthLogout:
-		if r.Method != http.MethodPost {
-			h.writeMethodNotAllowed(w, http.MethodPost)
+	case domain.LogoutEndpoint.Path:
+		if r.Method != domain.LogoutEndpoint.Method {
+			h.writeMethodNotAllowed(w, domain.LogoutEndpoint.Method)
 			return
 		}
 		h.requireAuth(h.handleLogout).ServeHTTP(w, r)
-	case pathItems:
+	case domain.ListItemsEndpoint.Path:
 		h.serveItemsCollection(w, r)
 	default:
-		if isItemResourcePath(r.URL.Path) {
+		if domain.IsItemResourcePath(r.URL.Path) {
 			h.serveItemResource(w, r)
 			return
 		}
@@ -117,7 +111,7 @@ func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *httpHandler) handleHealthz(w http.ResponseWriter) {
-	h.writeJSON(w, http.StatusOK, domain.HealthResponse{Status: "ok"})
+	h.writeJSON(w, domain.HealthzEndpoint.SuccessStatus, domain.HealthResponse{Status: "ok"})
 }
 
 func (h *httpHandler) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -127,7 +121,7 @@ func (h *httpHandler) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.rejectAuthThrottle(w, r, pathAuthRegister) {
+	if h.rejectAuthThrottle(w, r, domain.RegisterEndpoint.Path) {
 		return
 	}
 
@@ -160,7 +154,7 @@ func (h *httpHandler) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.writeJSON(w, http.StatusCreated, domain.RegisterResponse{
+	h.writeJSON(w, domain.RegisterEndpoint.SuccessStatus, domain.RegisterResponse{
 		UserID:             user.ID,
 		EncryptionMetadata: encryptionMetadata,
 	})
@@ -173,7 +167,7 @@ func (h *httpHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.rejectAuthThrottle(w, r, pathAuthLogin) {
+	if h.rejectAuthThrottle(w, r, domain.LoginEndpoint.Path) {
 		return
 	}
 
@@ -207,7 +201,7 @@ func (h *httpHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.writeJSON(w, http.StatusOK, domain.LoginResponse{
+	h.writeJSON(w, domain.LoginEndpoint.SuccessStatus, domain.LoginResponse{
 		Token:              session.Token,
 		ExpiresAt:          session.ExpiresAt,
 		EncryptionMetadata: encryptionMetadata,
@@ -220,42 +214,42 @@ func (h *httpHandler) handleLogout(w http.ResponseWriter, r *http.Request, _ *Se
 		return
 	}
 
-	w.WriteHeader(http.StatusNoContent)
+	w.WriteHeader(domain.LogoutEndpoint.SuccessStatus)
 }
 
 func (h *httpHandler) serveItemsCollection(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
-	case http.MethodPost:
+	case domain.CreateItemEndpoint.Method:
 		h.requireAuth(h.handleCreateItem).ServeHTTP(w, r)
-	case http.MethodGet:
+	case domain.ListItemsEndpoint.Method:
 		h.requireAuth(h.handleListItems).ServeHTTP(w, r)
 	default:
-		h.writeMethodNotAllowed(w, strings.Join([]string{http.MethodGet, http.MethodPost}, ", "))
+		h.writeMethodNotAllowed(w, domain.ItemsCollectionAllowHeader())
 	}
 }
 
 func (h *httpHandler) serveItemResource(w http.ResponseWriter, r *http.Request) {
-	itemID, ok := itemIDFromPath(r.URL.Path)
+	itemID, ok := domain.ItemIDFromPath(r.URL.Path)
 	if !ok {
 		h.writeError(w, http.StatusNotFound, domain.ErrorCodeNotFound, "resource not found")
 		return
 	}
 
 	switch r.Method {
-	case http.MethodGet:
+	case domain.GetItemEndpoint.Method:
 		h.requireAuth(func(w http.ResponseWriter, r *http.Request, session *Session, _ string) {
 			h.handleGetItem(w, r, session, itemID)
 		}).ServeHTTP(w, r)
-	case http.MethodPut:
+	case domain.UpdateItemEndpoint.Method:
 		h.requireAuth(func(w http.ResponseWriter, r *http.Request, session *Session, _ string) {
 			h.handleUpdateItem(w, r, session, itemID)
 		}).ServeHTTP(w, r)
-	case http.MethodDelete:
+	case domain.DeleteItemEndpoint.Method:
 		h.requireAuth(func(w http.ResponseWriter, r *http.Request, session *Session, _ string) {
 			h.handleDeleteItem(w, r, session, itemID)
 		}).ServeHTTP(w, r)
 	default:
-		h.writeMethodNotAllowed(w, strings.Join([]string{http.MethodGet, http.MethodPut, http.MethodDelete}, ", "))
+		h.writeMethodNotAllowed(w, domain.ItemResourceAllowHeader())
 	}
 }
 
@@ -272,7 +266,7 @@ func (h *httpHandler) handleCreateItem(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 
-	h.writeJSON(w, http.StatusCreated, domain.CreateItemResponse{
+	h.writeJSON(w, domain.CreateItemEndpoint.SuccessStatus, domain.CreateItemResponse{
 		ID:        item.ID,
 		Version:   item.Version,
 		CreatedAt: item.CreatedAt,
@@ -287,7 +281,7 @@ func (h *httpHandler) handleListItems(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 
-	h.writeJSON(w, http.StatusOK, domain.ListItemsResponse{Items: items})
+	h.writeJSON(w, domain.ListItemsEndpoint.SuccessStatus, domain.ListItemsResponse{Items: items})
 }
 
 func (h *httpHandler) handleGetItem(w http.ResponseWriter, r *http.Request, session *Session, itemID string) {
@@ -297,7 +291,7 @@ func (h *httpHandler) handleGetItem(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 
-	h.writeJSON(w, http.StatusOK, domain.ItemEnvelope{
+	h.writeJSON(w, domain.GetItemEndpoint.SuccessStatus, domain.ItemEnvelope{
 		ID:         item.ID,
 		Type:       item.Type,
 		Ciphertext: item.Ciphertext,
@@ -321,7 +315,7 @@ func (h *httpHandler) handleUpdateItem(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 
-	h.writeJSON(w, http.StatusOK, domain.UpdateItemResponse{
+	h.writeJSON(w, domain.UpdateItemEndpoint.SuccessStatus, domain.UpdateItemResponse{
 		ID:        item.ID,
 		Version:   item.Version,
 		UpdatedAt: item.UpdatedAt,
@@ -340,7 +334,7 @@ func (h *httpHandler) handleDeleteItem(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 
-	w.WriteHeader(http.StatusNoContent)
+	w.WriteHeader(domain.DeleteItemEndpoint.SuccessStatus)
 }
 
 func ensureSupportedEncryptionMetadata(metadata domain.EncryptionMetadata) (domain.EncryptionMetadata, error) {
@@ -599,23 +593,6 @@ func bearerToken(header string) (string, error) {
 	}
 
 	return parts[1], nil
-}
-
-func isItemResourcePath(path string) bool {
-	return strings.HasPrefix(path, pathItems+"/")
-}
-
-func itemIDFromPath(path string) (string, bool) {
-	if !isItemResourcePath(path) {
-		return "", false
-	}
-
-	itemID := strings.TrimPrefix(path, pathItems+"/")
-	if itemID == "" || strings.Contains(itemID, "/") {
-		return "", false
-	}
-
-	return itemID, true
 }
 
 func deleteItemVersion(r *http.Request) (int64, error) {

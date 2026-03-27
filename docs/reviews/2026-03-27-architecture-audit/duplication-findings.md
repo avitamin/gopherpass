@@ -31,6 +31,7 @@ Introduce a single registry or codec layer for item kinds with explicit operatio
 
 - Severity: `high`
 - Area: `api-contract`
+- Status: `addressed` by shared contract definitions in `internal/domain/http_contract.go`
 
 Summary:
 The API surface is handwritten in the client and server separately. Route paths, HTTP methods, and expected status codes are repeated instead of being described through one shared contract abstraction.
