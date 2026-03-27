@@ -9,6 +9,27 @@ const (
 	ItemTypeCard          = "card"
 )
 
+var supportedItemTypes = []string{
+	ItemTypeLoginPassword,
+	ItemTypeText,
+	ItemTypeBinary,
+	ItemTypeCard,
+}
+
+func ItemTypes() []string {
+	return append([]string(nil), supportedItemTypes...)
+}
+
+func IsSupportedItemType(itemType string) bool {
+	for _, supportedType := range supportedItemTypes {
+		if supportedType == itemType {
+			return true
+		}
+	}
+
+	return false
+}
+
 type CreateItemRequest struct {
 	Type       string `json:"type"`
 	Ciphertext string `json:"ciphertext"`

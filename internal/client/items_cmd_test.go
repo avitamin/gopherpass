@@ -645,6 +645,46 @@ func TestBuildUpdatedPayloadSupportsBinaryAndCard(t *testing.T) {
 	}
 }
 
+func TestItemTypeRegistryCoversSupportedServerTypes(t *testing.T) {
+	t.Parallel()
+
+	for _, itemType := range domain.ItemTypes() {
+		descriptor, ok := descriptorForServerType(itemType)
+		if !ok {
+			t.Fatalf("descriptorForServerType(%q) missing", itemType)
+		}
+		if descriptor.decode == nil {
+			t.Fatalf("descriptorForServerType(%q).decode is nil", itemType)
+		}
+		if descriptor.format == nil {
+			t.Fatalf("descriptorForServerType(%q).format is nil", itemType)
+		}
+		if descriptor.buildUpdate == nil {
+			t.Fatalf("descriptorForServerType(%q).buildUpdate is nil", itemType)
+		}
+	}
+}
+
+func TestCLIItemTypeMappingsResolveToSupportedServerTypes(t *testing.T) {
+	t.Parallel()
+
+	for cliType, serverType := range cliToServerItemType {
+		descriptor, ok := descriptorForCLIType(cliType)
+		if !ok {
+			t.Fatalf("descriptorForCLIType(%q) missing", cliType)
+		}
+		if descriptor.serverType != serverType {
+			t.Fatalf("descriptorForCLIType(%q).serverType = %q, want %q", cliType, descriptor.serverType, serverType)
+		}
+		if !domain.IsSupportedItemType(serverType) {
+			t.Fatalf("serverType %q is not supported", serverType)
+		}
+		if descriptor.parseAdd == nil {
+			t.Fatalf("descriptorForCLIType(%q).parseAdd is nil", cliType)
+		}
+	}
+}
+
 func TestNewAuthenticatedClientRequiresSession(t *testing.T) {
 	t.Parallel()
 

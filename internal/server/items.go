@@ -249,12 +249,11 @@ func validateItemEnvelope(userID, itemType, ciphertext, nonce string) error {
 		return ErrInvalidItem
 	}
 
-	switch itemType {
-	case domain.ItemTypeLoginPassword, domain.ItemTypeText, domain.ItemTypeBinary, domain.ItemTypeCard:
+	if domain.IsSupportedItemType(itemType) {
 		return nil
-	default:
-		return ErrInvalidItem
 	}
+
+	return ErrInvalidItem
 }
 
 func (s *Store) updateItemAtomically(ctx context.Context, userID, itemID, itemType, ciphertext, nonce string, version int64) (itemMutationStatus, *Item, error) {

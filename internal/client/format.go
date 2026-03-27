@@ -79,35 +79,9 @@ func formatItemText(item itemView) string {
 	var builder strings.Builder
 	fmt.Fprintf(&builder, "type: %s\n", item.Type)
 
-	switch item.Type {
-	case domain.ItemTypeLoginPassword:
-		fmt.Fprintf(&builder, "title: %s\n", item.Title)
-		fmt.Fprintf(&builder, "login: %s\n", item.Login)
-		fmt.Fprintf(&builder, "password: %s\n", item.Password)
-		if item.Meta != "" {
-			fmt.Fprintf(&builder, "meta: %s\n", item.Meta)
-		}
-	case domain.ItemTypeText:
-		fmt.Fprintf(&builder, "title: %s\n", item.Title)
-		fmt.Fprintf(&builder, "content: %s\n", item.Content)
-		if item.Meta != "" {
-			fmt.Fprintf(&builder, "meta: %s\n", item.Meta)
-		}
-	case domain.ItemTypeBinary:
-		fmt.Fprintf(&builder, "title: %s\n", item.Title)
-		fmt.Fprintf(&builder, "filename: %s\n", item.Filename)
-		fmt.Fprintf(&builder, "data: %s\n", item.Data)
-		if item.Meta != "" {
-			fmt.Fprintf(&builder, "meta: %s\n", item.Meta)
-		}
-	case domain.ItemTypeCard:
-		fmt.Fprintf(&builder, "title: %s\n", item.Title)
-		fmt.Fprintf(&builder, "number: %s\n", item.Number)
-		fmt.Fprintf(&builder, "holder: %s\n", item.Holder)
-		fmt.Fprintf(&builder, "expiry: %s\n", item.Expiry)
-		fmt.Fprintf(&builder, "cvv: %s\n", item.CVV)
-		if item.Meta != "" {
-			fmt.Fprintf(&builder, "meta: %s\n", item.Meta)
+	if descriptor, ok := descriptorForServerType(item.Type); ok && descriptor.format != nil {
+		for _, line := range descriptor.format(item) {
+			fmt.Fprintf(&builder, "%s\n", line)
 		}
 	}
 

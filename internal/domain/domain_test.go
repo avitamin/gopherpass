@@ -10,12 +10,7 @@ import (
 func TestItemTypesMatchAPIContract(t *testing.T) {
 	t.Parallel()
 
-	got := []string{
-		ItemTypeLoginPassword,
-		ItemTypeText,
-		ItemTypeBinary,
-		ItemTypeCard,
-	}
+	got := ItemTypes()
 
 	want := []string{
 		"login_password",
@@ -28,6 +23,20 @@ func TestItemTypesMatchAPIContract(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("item type %d = %q, want %q", i, got[i], want[i])
 		}
+	}
+}
+
+func TestIsSupportedItemType(t *testing.T) {
+	t.Parallel()
+
+	for _, itemType := range ItemTypes() {
+		if !IsSupportedItemType(itemType) {
+			t.Fatalf("IsSupportedItemType(%q) = false, want true", itemType)
+		}
+	}
+
+	if IsSupportedItemType("unknown") {
+		t.Fatal(`IsSupportedItemType("unknown") = true, want false`)
 	}
 }
 

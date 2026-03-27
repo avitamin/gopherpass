@@ -2,14 +2,10 @@ package client
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 
 	appcrypto "github.com/avitamin/gopherspass/internal/crypto"
@@ -309,209 +305,21 @@ func (r *CommandRunner) runDelete(args []string, defaults commonFlags) int {
 }
 
 func (r *CommandRunner) parseAddCommand(cliType string, args []string, defaults commonFlags) (commonFlags, []byte, string, *cliError) {
-	switch cliType {
-	case cliItemTypeLoginPassword:
-		var title string
-		var login string
-		var password string
-		var meta string
-		flags, err := parseCommandFlags("add "+cliType, args, defaults, func(set *flag.FlagSet) {
-			set.StringVar(&title, "title", "", "title")
-			set.StringVar(&login, "login", "", "login")
-			set.StringVar(&password, "password", "", "password")
-			set.StringVar(&meta, "meta", "", "meta")
-		})
-		if err != nil {
-			return commonFlags{}, nil, "", &cliError{
-				ExitCode: exitCodeUsage,
-				Code:     domain.ErrorCodeInvalidRequest,
-				Message:  err.Error(),
-			}
-		}
-		if strings.TrimSpace(password) == "" {
-			var cliErr *cliError
-			password, cliErr = r.readSecret("item password: ", flags.output)
-			if cliErr != nil {
-				return commonFlags{}, nil, "", cliErr
-			}
-		}
-
-		plaintext, err := json.Marshal(loginPasswordPayload{
-			Title:    strings.TrimSpace(title),
-			Login:    strings.TrimSpace(login),
-			Password: password,
-			Meta:     strings.TrimSpace(meta),
-		})
-		if err != nil {
-			return commonFlags{}, nil, "", &cliError{
-				ExitCode: exitCodeError,
-				Code:     domain.ErrorCodeInternalError,
-				Message:  "failed to encode item payload",
-			}
-		}
-		if strings.TrimSpace(title) == "" || strings.TrimSpace(login) == "" || strings.TrimSpace(password) == "" {
-			return commonFlags{}, nil, "", &cliError{
-				ExitCode: exitCodeUsage,
-				Code:     domain.ErrorCodeInvalidRequest,
-				Message:  "title, login, and password are required",
-			}
-		}
-
-		return flags, plaintext, domain.ItemTypeLoginPassword, nil
-	case cliItemTypeText:
-		var title string
-		var content string
-		var meta string
-		flags, err := parseCommandFlags("add "+cliType, args, defaults, func(set *flag.FlagSet) {
-			set.StringVar(&title, "title", "", "title")
-			set.StringVar(&content, "content", "", "content")
-			set.StringVar(&meta, "meta", "", "meta")
-		})
-		if err != nil {
-			return commonFlags{}, nil, "", &cliError{
-				ExitCode: exitCodeUsage,
-				Code:     domain.ErrorCodeInvalidRequest,
-				Message:  err.Error(),
-			}
-		}
-		if strings.TrimSpace(title) == "" || strings.TrimSpace(content) == "" {
-			return commonFlags{}, nil, "", &cliError{
-				ExitCode: exitCodeUsage,
-				Code:     domain.ErrorCodeInvalidRequest,
-				Message:  "title and content are required",
-			}
-		}
-
-		plaintext, err := json.Marshal(textPayload{
-			Title:   strings.TrimSpace(title),
-			Content: content,
-			Meta:    strings.TrimSpace(meta),
-		})
-		if err != nil {
-			return commonFlags{}, nil, "", &cliError{
-				ExitCode: exitCodeError,
-				Code:     domain.ErrorCodeInternalError,
-				Message:  "failed to encode item payload",
-			}
-		}
-
-		return flags, plaintext, domain.ItemTypeText, nil
-	case cliItemTypeCard:
-		var title string
-		var number string
-		var holder string
-		var expiry string
-		var cvv string
-		var meta string
-		flags, err := parseCommandFlags("add "+cliType, args, defaults, func(set *flag.FlagSet) {
-			set.StringVar(&title, "title", "", "title")
-			set.StringVar(&number, "number", "", "number")
-			set.StringVar(&holder, "holder", "", "holder")
-			set.StringVar(&expiry, "expiry", "", "expiry")
-			set.StringVar(&cvv, "cvv", "", "cvv")
-			set.StringVar(&meta, "meta", "", "meta")
-		})
-		if err != nil {
-			return commonFlags{}, nil, "", &cliError{
-				ExitCode: exitCodeUsage,
-				Code:     domain.ErrorCodeInvalidRequest,
-				Message:  err.Error(),
-			}
-		}
-		if strings.TrimSpace(number) == "" {
-			var cliErr *cliError
-			number, cliErr = r.readSecret("card number: ", flags.output)
-			if cliErr != nil {
-				return commonFlags{}, nil, "", cliErr
-			}
-		}
-		if strings.TrimSpace(cvv) == "" {
-			var cliErr *cliError
-			cvv, cliErr = r.readSecret("card cvv: ", flags.output)
-			if cliErr != nil {
-				return commonFlags{}, nil, "", cliErr
-			}
-		}
-		if strings.TrimSpace(title) == "" || strings.TrimSpace(holder) == "" || strings.TrimSpace(expiry) == "" || strings.TrimSpace(number) == "" || strings.TrimSpace(cvv) == "" {
-			return commonFlags{}, nil, "", &cliError{
-				ExitCode: exitCodeUsage,
-				Code:     domain.ErrorCodeInvalidRequest,
-				Message:  "title, number, holder, expiry, and cvv are required",
-			}
-		}
-
-		plaintext, err := json.Marshal(cardPayload{
-			Title:  strings.TrimSpace(title),
-			Number: number,
-			Holder: strings.TrimSpace(holder),
-			Expiry: strings.TrimSpace(expiry),
-			CVV:    cvv,
-			Meta:   strings.TrimSpace(meta),
-		})
-		if err != nil {
-			return commonFlags{}, nil, "", &cliError{
-				ExitCode: exitCodeError,
-				Code:     domain.ErrorCodeInternalError,
-				Message:  "failed to encode item payload",
-			}
-		}
-
-		return flags, plaintext, domain.ItemTypeCard, nil
-	case cliItemTypeFile:
-		var title string
-		var filePath string
-		var meta string
-		flags, err := parseCommandFlags("add "+cliType, args, defaults, func(set *flag.FlagSet) {
-			set.StringVar(&title, "title", "", "title")
-			set.StringVar(&filePath, "path", "", "path")
-			set.StringVar(&meta, "meta", "", "meta")
-		})
-		if err != nil {
-			return commonFlags{}, nil, "", &cliError{
-				ExitCode: exitCodeUsage,
-				Code:     domain.ErrorCodeInvalidRequest,
-				Message:  err.Error(),
-			}
-		}
-		if strings.TrimSpace(title) == "" || strings.TrimSpace(filePath) == "" {
-			return commonFlags{}, nil, "", &cliError{
-				ExitCode: exitCodeUsage,
-				Code:     domain.ErrorCodeInvalidRequest,
-				Message:  "title and path are required",
-			}
-		}
-
-		fileBytes, err := os.ReadFile(filePath)
-		if err != nil {
-			return commonFlags{}, nil, "", &cliError{
-				ExitCode: exitCodeError,
-				Code:     domain.ErrorCodeInternalError,
-				Message:  "failed to read file",
-			}
-		}
-
-		plaintext, err := json.Marshal(binaryPayload{
-			Title:    strings.TrimSpace(title),
-			Filename: filepath.Base(filePath),
-			Data:     base64.StdEncoding.EncodeToString(fileBytes),
-			Meta:     strings.TrimSpace(meta),
-		})
-		if err != nil {
-			return commonFlags{}, nil, "", &cliError{
-				ExitCode: exitCodeError,
-				Code:     domain.ErrorCodeInternalError,
-				Message:  "failed to encode item payload",
-			}
-		}
-
-		return flags, plaintext, domain.ItemTypeBinary, nil
-	default:
+	descriptor, ok := descriptorForCLIType(cliType)
+	if !ok || descriptor.parseAdd == nil {
 		return commonFlags{}, nil, "", &cliError{
 			ExitCode: exitCodeUsage,
 			Code:     domain.ErrorCodeInvalidRequest,
 			Message:  fmt.Sprintf("unsupported item type: %s", cliType),
 		}
 	}
+
+	flags, plaintext, cliErr := descriptor.parseAdd(r, args, defaults)
+	if cliErr != nil {
+		return commonFlags{}, nil, "", cliErr
+	}
+
+	return flags, plaintext, descriptor.serverType, nil
 }
 
 func (r *CommandRunner) newAuthenticatedClient(flags commonFlags) (*Client, *SessionContext, *cliError) {
@@ -702,155 +510,23 @@ func decodeItemView(envelope *domain.ItemEnvelope, plaintext []byte) (itemView, 
 		UpdatedAt: envelope.UpdatedAt,
 	}
 
-	switch envelope.Type {
-	case domain.ItemTypeLoginPassword:
-		var payload loginPasswordPayload
-		if err := json.Unmarshal(plaintext, &payload); err != nil {
-			return itemView{}, err
-		}
-		item.Title = payload.Title
-		item.Login = payload.Login
-		item.Password = payload.Password
-		item.Meta = payload.Meta
-	case domain.ItemTypeText:
-		var payload textPayload
-		if err := json.Unmarshal(plaintext, &payload); err != nil {
-			return itemView{}, err
-		}
-		item.Title = payload.Title
-		item.Content = payload.Content
-		item.Meta = payload.Meta
-	case domain.ItemTypeBinary:
-		var payload binaryPayload
-		if err := json.Unmarshal(plaintext, &payload); err != nil {
-			return itemView{}, err
-		}
-		item.Title = payload.Title
-		item.Filename = payload.Filename
-		item.Data = payload.Data
-		item.Meta = payload.Meta
-	case domain.ItemTypeCard:
-		var payload cardPayload
-		if err := json.Unmarshal(plaintext, &payload); err != nil {
-			return itemView{}, err
-		}
-		item.Title = payload.Title
-		item.Number = payload.Number
-		item.Holder = payload.Holder
-		item.Expiry = payload.Expiry
-		item.CVV = payload.CVV
-		item.Meta = payload.Meta
-	default:
+	descriptor, ok := descriptorForServerType(envelope.Type)
+	if !ok || descriptor.decode == nil {
 		return itemView{}, fmt.Errorf("unsupported item type: %s", envelope.Type)
+	}
+
+	if err := descriptor.decode(&item, plaintext); err != nil {
+		return itemView{}, err
 	}
 
 	return item, nil
 }
 
 func buildUpdatedPayload(item itemView, flags updateItemFlags) ([]byte, error) {
-	switch item.Type {
-	case domain.ItemTypeLoginPassword:
-		payload := loginPasswordPayload{
-			Title:    item.Title,
-			Login:    item.Login,
-			Password: item.Password,
-			Meta:     item.Meta,
-		}
-		if flags.title.set {
-			payload.Title = flags.title.value
-		}
-		if flags.login.set {
-			payload.Login = flags.login.value
-		}
-		if flags.password.set {
-			payload.Password = flags.password.value
-		}
-		if flags.meta.set {
-			payload.Meta = flags.meta.value
-		}
-		if strings.TrimSpace(payload.Title) == "" || strings.TrimSpace(payload.Login) == "" || strings.TrimSpace(payload.Password) == "" {
-			return nil, errors.New("title, login, and password are required")
-		}
-		return json.Marshal(payload)
-	case domain.ItemTypeText:
-		payload := textPayload{
-			Title:   item.Title,
-			Content: item.Content,
-			Meta:    item.Meta,
-		}
-		if flags.title.set {
-			payload.Title = flags.title.value
-		}
-		if flags.content.set {
-			payload.Content = flags.content.value
-		}
-		if flags.meta.set {
-			payload.Meta = flags.meta.value
-		}
-		if strings.TrimSpace(payload.Title) == "" || strings.TrimSpace(payload.Content) == "" {
-			return nil, errors.New("title and content are required")
-		}
-		return json.Marshal(payload)
-	case domain.ItemTypeBinary:
-		payload := binaryPayload{
-			Title:    item.Title,
-			Filename: item.Filename,
-			Data:     item.Data,
-			Meta:     item.Meta,
-		}
-		if flags.title.set {
-			payload.Title = flags.title.value
-		}
-		if flags.meta.set {
-			payload.Meta = flags.meta.value
-		}
-		if flags.path.set {
-			if strings.TrimSpace(flags.path.value) == "" {
-				return nil, errors.New("path is required")
-			}
-			fileBytes, err := os.ReadFile(flags.path.value)
-			if err != nil {
-				return nil, fmt.Errorf("read file: %w", err)
-			}
-			payload.Filename = filepath.Base(flags.path.value)
-			payload.Data = base64.StdEncoding.EncodeToString(fileBytes)
-		}
-		if strings.TrimSpace(payload.Title) == "" || strings.TrimSpace(payload.Filename) == "" || strings.TrimSpace(payload.Data) == "" {
-			return nil, errors.New("title, filename, and data are required")
-		}
-		return json.Marshal(payload)
-	case domain.ItemTypeCard:
-		payload := cardPayload{
-			Title:  item.Title,
-			Number: item.Number,
-			Holder: item.Holder,
-			Expiry: item.Expiry,
-			CVV:    item.CVV,
-			Meta:   item.Meta,
-		}
-		if flags.title.set {
-			payload.Title = flags.title.value
-		}
-		if flags.number.set {
-			payload.Number = flags.number.value
-		}
-		if flags.holder.set {
-			payload.Holder = flags.holder.value
-		}
-		if flags.expiry.set {
-			payload.Expiry = flags.expiry.value
-		}
-		if flags.cvv.set {
-			payload.CVV = flags.cvv.value
-		}
-		if flags.meta.set {
-			payload.Meta = flags.meta.value
-		}
-		if strings.TrimSpace(payload.Title) == "" || strings.TrimSpace(payload.Number) == "" || strings.TrimSpace(payload.Holder) == "" || strings.TrimSpace(payload.Expiry) == "" || strings.TrimSpace(payload.CVV) == "" {
-			return nil, errors.New("title, number, holder, expiry, and cvv are required")
-		}
-		return json.Marshal(payload)
-	default:
+	descriptor, ok := descriptorForServerType(item.Type)
+	if !ok || descriptor.buildUpdate == nil {
 		return nil, fmt.Errorf("unsupported item type: %s", item.Type)
 	}
+
+	return descriptor.buildUpdate(item, flags)
 }
