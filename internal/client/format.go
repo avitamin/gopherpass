@@ -80,7 +80,7 @@ func formatItemText(item itemView) string {
 	fmt.Fprintf(&builder, "type: %s\n", item.Type)
 
 	if descriptor, ok := descriptorForServerType(item.Type); ok && descriptor.format != nil {
-		for _, line := range descriptor.format(item) {
+		for line := range descriptor.format(item) {
 			fmt.Fprintf(&builder, "%s\n", line)
 		}
 	}

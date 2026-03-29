@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"iter"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +20,7 @@ type itemTypeDescriptor struct {
 	serverType  string
 	parseAdd    addItemParser
 	decode      func(item *itemView, plaintext []byte) error
-	format      func(item itemView) []string
+	format      func(item itemView) iter.Seq[string]
 	buildUpdate func(item itemView, flags updateItemFlags) ([]byte, error)
 }
 
@@ -295,16 +296,21 @@ func decodeLoginPasswordPayload(item *itemView, plaintext []byte) error {
 	return nil
 }
 
-func formatLoginPasswordPayload(item itemView) []string {
-	lines := []string{
-		fmt.Sprintf("title: %s", item.Title),
-		fmt.Sprintf("login: %s", item.Login),
-		fmt.Sprintf("password: %s", item.Password),
+func formatLoginPasswordPayload(item itemView) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		if !yield(fmt.Sprintf("title: %s", item.Title)) {
+			return
+		}
+		if !yield(fmt.Sprintf("login: %s", item.Login)) {
+			return
+		}
+		if !yield(fmt.Sprintf("password: %s", item.Password)) {
+			return
+		}
+		if item.Meta != "" && !yield(fmt.Sprintf("meta: %s", item.Meta)) {
+			return
+		}
 	}
-	if item.Meta != "" {
-		lines = append(lines, fmt.Sprintf("meta: %s", item.Meta))
-	}
-	return lines
 }
 
 func buildUpdatedLoginPasswordPayload(item itemView, flags updateItemFlags) ([]byte, error) {
@@ -343,15 +349,18 @@ func decodeTextPayload(item *itemView, plaintext []byte) error {
 	return nil
 }
 
-func formatTextPayload(item itemView) []string {
-	lines := []string{
-		fmt.Sprintf("title: %s", item.Title),
-		fmt.Sprintf("content: %s", item.Content),
+func formatTextPayload(item itemView) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		if !yield(fmt.Sprintf("title: %s", item.Title)) {
+			return
+		}
+		if !yield(fmt.Sprintf("content: %s", item.Content)) {
+			return
+		}
+		if item.Meta != "" && !yield(fmt.Sprintf("meta: %s", item.Meta)) {
+			return
+		}
 	}
-	if item.Meta != "" {
-		lines = append(lines, fmt.Sprintf("meta: %s", item.Meta))
-	}
-	return lines
 }
 
 func buildUpdatedTextPayload(item itemView, flags updateItemFlags) ([]byte, error) {
@@ -387,16 +396,21 @@ func decodeBinaryPayload(item *itemView, plaintext []byte) error {
 	return nil
 }
 
-func formatBinaryPayload(item itemView) []string {
-	lines := []string{
-		fmt.Sprintf("title: %s", item.Title),
-		fmt.Sprintf("filename: %s", item.Filename),
-		fmt.Sprintf("data: %s", item.Data),
+func formatBinaryPayload(item itemView) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		if !yield(fmt.Sprintf("title: %s", item.Title)) {
+			return
+		}
+		if !yield(fmt.Sprintf("filename: %s", item.Filename)) {
+			return
+		}
+		if !yield(fmt.Sprintf("data: %s", item.Data)) {
+			return
+		}
+		if item.Meta != "" && !yield(fmt.Sprintf("meta: %s", item.Meta)) {
+			return
+		}
 	}
-	if item.Meta != "" {
-		lines = append(lines, fmt.Sprintf("meta: %s", item.Meta))
-	}
-	return lines
 }
 
 func buildUpdatedBinaryPayload(item itemView, flags updateItemFlags) ([]byte, error) {
@@ -443,18 +457,27 @@ func decodeCardPayload(item *itemView, plaintext []byte) error {
 	return nil
 }
 
-func formatCardPayload(item itemView) []string {
-	lines := []string{
-		fmt.Sprintf("title: %s", item.Title),
-		fmt.Sprintf("number: %s", item.Number),
-		fmt.Sprintf("holder: %s", item.Holder),
-		fmt.Sprintf("expiry: %s", item.Expiry),
-		fmt.Sprintf("cvv: %s", item.CVV),
+func formatCardPayload(item itemView) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		if !yield(fmt.Sprintf("title: %s", item.Title)) {
+			return
+		}
+		if !yield(fmt.Sprintf("number: %s", item.Number)) {
+			return
+		}
+		if !yield(fmt.Sprintf("holder: %s", item.Holder)) {
+			return
+		}
+		if !yield(fmt.Sprintf("expiry: %s", item.Expiry)) {
+			return
+		}
+		if !yield(fmt.Sprintf("cvv: %s", item.CVV)) {
+			return
+		}
+		if item.Meta != "" && !yield(fmt.Sprintf("meta: %s", item.Meta)) {
+			return
+		}
 	}
-	if item.Meta != "" {
-		lines = append(lines, fmt.Sprintf("meta: %s", item.Meta))
-	}
-	return lines
 }
 
 func buildUpdatedCardPayload(item itemView, flags updateItemFlags) ([]byte, error) {
