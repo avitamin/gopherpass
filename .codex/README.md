@@ -4,8 +4,8 @@
 
 ## Files
 
-- [`config.toml`](/home/avi/GoProjects/gopherspass/.codex/config.toml)
-  Глобальные настройки subagents для проекта.
+- [`config.example.toml`](/home/avi/GoProjects/gopherspass/.codex/config.example.toml)
+  Пример локального project-scoped конфига Codex для этого репозитория.
 - [`AGENT_PROMPT_STYLE.md`](/home/avi/GoProjects/gopherspass/.codex/AGENT_PROMPT_STYLE.md)
   Единый стиль и шаблон для project-scoped custom agents.
 
