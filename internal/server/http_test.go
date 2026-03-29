@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +64,21 @@ func TestHandlerHealthzRejectsMethodNotAllowed(t *testing.T) {
 	}
 }
 
+func TestHandlerHealthzRejectsHead(t *testing.T) {
+	t.Parallel()
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodHead, "/healthz", nil)
+
+	newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+	assertErrorResponse(t, recorder, http.StatusMethodNotAllowed, domain.ErrorCodeInvalidRequest)
+
+	if got := recorder.Header().Get("Allow"); got != http.MethodGet {
+		t.Fatalf("Allow header = %q, want %q", got, http.MethodGet)
+	}
+}
+
 func TestHandlerReturnsJSONNotFound(t *testing.T) {
 	t.Parallel()
 
@@ -72,6 +88,354 @@ func TestHandlerReturnsJSONNotFound(t *testing.T) {
 	newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
 
 	assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+}
+
+func TestHandlerReturnsJSONNotFoundForTrailingSlash(t *testing.T) {
+	t.Parallel()
+
+	endpoints := []string{
+		"/healthz/",
+		"/api/v1/items/",
+		"/api/v1/items/itm_123/",
+	}
+
+	for _, endpoint := range endpoints {
+		endpoint := endpoint
+		t.Run(endpoint, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, endpoint, nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+		})
+	}
+}
+
+func TestHandlerCanonicalPathGuardPreventsServeMuxPathCleaning(t *testing.T) {
+	t.Parallel()
+
+	rawMuxHandler := &httpHandler{authLimiter: newAuthLimiter()}
+	rawMux := rawMuxHandler.newServeMux()
+	guardedHandler := newHandler(authActions{}, itemActions{})
+
+	paths := []string{
+		"//healthz",
+		"/./healthz",
+		"/api/v1/items/../itm_123",
+	}
+
+	for _, requestPath := range paths {
+		requestPath := requestPath
+		t.Run(requestPath, func(t *testing.T) {
+			t.Parallel()
+
+			rawRecorder := httptest.NewRecorder()
+			rawMux.ServeHTTP(rawRecorder, newRequestWithPath(http.MethodGet, requestPath))
+			if rawRecorder.Code == http.StatusNotFound {
+				t.Fatalf("raw ServeMux status = %d, want behavior different from guarded JSON 404", rawRecorder.Code)
+			}
+
+			guardedRecorder := httptest.NewRecorder()
+			guardedHandler.ServeHTTP(guardedRecorder, newRequestWithPath(http.MethodGet, requestPath))
+			assertErrorResponse(t, guardedRecorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+		})
+	}
+}
+
+func TestHandlerReturnsJSONNotFoundForEscapedSlashInItemID(t *testing.T) {
+	t.Parallel()
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/items/itm%2F123", nil)
+
+	newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+	assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+}
+
+func TestServeMuxDirectlyNormalizesNonCanonicalPaths(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		method     string
+		target     string
+		wantStatus int
+		wantPath   string
+	}{
+		{name: "double slash", method: http.MethodGet, target: "//healthz", wantStatus: http.StatusTemporaryRedirect, wantPath: "/healthz"},
+		{name: "dot segment", method: http.MethodGet, target: "/api/v1/./auth/login", wantStatus: http.StatusTemporaryRedirect, wantPath: "/api/v1/auth/login"},
+		{name: "dot dot segment", method: http.MethodGet, target: "/api/v1/auth/../auth/login", wantStatus: http.StatusTemporaryRedirect, wantPath: "/api/v1/auth/login"},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := &httpHandler{authLimiter: newAuthLimiter()}
+			h.mux = h.newServeMux()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(tc.method, tc.target, nil)
+
+			h.mux.ServeHTTP(recorder, request)
+
+			if recorder.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", recorder.Code, tc.wantStatus)
+			}
+			if got := recorder.Header().Get("Location"); got != tc.wantPath {
+				t.Fatalf("Location = %q, want %q", got, tc.wantPath)
+			}
+		})
+	}
+}
+
+func TestHandlerRejectsNonCanonicalPathsBeforeServeMux(t *testing.T) {
+	t.Parallel()
+
+	cases := []string{
+		"//healthz",
+		"/api/v1/./auth/login",
+		"/api/v1/auth/../auth/login",
+	}
+
+	for _, target := range cases {
+		target := target
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, target, nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+		})
+	}
+}
+
+func TestServeMuxDoesNotNormalizeEncodedDotSegments(t *testing.T) {
+	t.Parallel()
+
+	cases := []string{
+		"/api/v1/%2e/auth/login",
+		"/api/v1/auth/%2e%2e/auth/login",
+	}
+
+	for _, target := range cases {
+		target := target
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+
+			h := &httpHandler{authLimiter: newAuthLimiter()}
+			h.mux = h.newServeMux()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, target, nil)
+
+			h.mux.ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want %d", recorder.Code, http.StatusNotFound)
+			}
+		})
+	}
+}
+
+func TestHandlerRejectsEncodedDotSegmentsBeforeServeMux(t *testing.T) {
+	t.Parallel()
+
+	cases := []string{
+		"/api/v1/%2e/auth/login",
+		"/api/v1/auth/%2e%2e/auth/login",
+	}
+
+	for _, target := range cases {
+		target := target
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, target, nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+		})
+	}
+}
+
+func TestHandlerRejectsNonCanonicalPathsBeforeServeMuxForOtherMethods(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		method string
+		target string
+	}{
+		{name: "post double slash", method: http.MethodPost, target: "//api/v1/auth/login"},
+		{name: "delete dot segment", method: http.MethodDelete, target: "/api/v1/items/./itm_123?version=1"},
+		{name: "options dot dot segment", method: http.MethodOptions, target: "/api/v1/auth/../auth/login"},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(tc.method, tc.target, nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+		})
+	}
+}
+
+func TestServeMuxDirectlyNormalizesMalformedPathsForOtherMethods(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		method     string
+		target     string
+		wantStatus int
+		wantPath   string
+	}{
+		{name: "post double slash", method: http.MethodPost, target: "//api/v1/auth/login", wantStatus: http.StatusTemporaryRedirect, wantPath: "/api/v1/auth/login"},
+		{name: "delete dot segment", method: http.MethodDelete, target: "/api/v1/items/./itm_123?version=1", wantStatus: http.StatusTemporaryRedirect, wantPath: "/api/v1/items/itm_123?version=1"},
+		{name: "options dot dot segment", method: http.MethodOptions, target: "/api/v1/auth/../auth/login", wantStatus: http.StatusTemporaryRedirect, wantPath: "/api/v1/auth/login"},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := &httpHandler{authLimiter: newAuthLimiter()}
+			h.mux = h.newServeMux()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(tc.method, tc.target, nil)
+
+			h.mux.ServeHTTP(recorder, request)
+
+			if recorder.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", recorder.Code, tc.wantStatus)
+			}
+			if got := recorder.Header().Get("Location"); got != tc.wantPath {
+				t.Fatalf("Location = %q, want %q", got, tc.wantPath)
+			}
+		})
+	}
+}
+
+func TestHandlerRejectsMalformedPathsBeforeServeMuxForAnyMethod(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		method string
+		target string
+	}{
+		{method: http.MethodGet, target: "//healthz"},
+		{method: http.MethodPost, target: "//healthz"},
+		{method: http.MethodOptions, target: "//healthz"},
+		{method: http.MethodOptions, target: "/api/v1/auth/../auth/login"},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.method+" "+tc.target, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(tc.method, tc.target, nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+		})
+	}
+}
+
+func TestServeMuxCanonicalizationWouldChangeRoutingContract(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name         string
+		path         string
+		wantLocation string
+	}{
+		{name: "double slash healthz", path: "//healthz", wantLocation: "/healthz"},
+		{name: "dot segment healthz", path: "/./healthz", wantLocation: "/healthz"},
+		{name: "double slash item resource", path: "/api/v1/items//itm_123", wantLocation: "/api/v1/items/itm_123"},
+		{name: "dot segment auth route", path: "/api/v1/items/../auth/login", wantLocation: "/api/v1/auth/login"},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := &httpHandler{authLimiter: newAuthLimiter()}
+			rawMux := h.newServeMux()
+
+			rawRecorder := httptest.NewRecorder()
+			rawRequest := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			rawMux.ServeHTTP(rawRecorder, rawRequest)
+
+			if rawRecorder.Code < 300 || rawRecorder.Code >= 400 {
+				t.Fatalf("raw ServeMux status = %d, want redirect for path %q", rawRecorder.Code, tc.path)
+			}
+			if got := rawRecorder.Header().Get("Location"); got != tc.wantLocation {
+				t.Fatalf("raw ServeMux Location = %q, want %q", got, tc.wantLocation)
+			}
+
+			guardedRecorder := httptest.NewRecorder()
+			guardedRequest := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			newHandler(authActions{}, itemActions{}).ServeHTTP(guardedRecorder, guardedRequest)
+
+			assertErrorResponse(t, guardedRecorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+		})
+	}
+}
+
+func TestHandlerAuthEndpointsRejectMethodNotAllowed(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		allow  string
+	}{
+		{name: "register", method: http.MethodGet, path: domain.RegisterEndpoint.Path, allow: domain.RegisterEndpoint.Method},
+		{name: "login", method: http.MethodGet, path: domain.LoginEndpoint.Path, allow: domain.LoginEndpoint.Method},
+		{name: "logout", method: http.MethodGet, path: domain.LogoutEndpoint.Path, allow: domain.LogoutEndpoint.Method},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(tc.method, tc.path, nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusMethodNotAllowed, domain.ErrorCodeInvalidRequest)
+
+			if got := recorder.Header().Get("Allow"); got != tc.allow {
+				t.Fatalf("Allow header = %q, want %q", got, tc.allow)
+			}
+		})
+	}
 }
 
 func TestHandlerRegister(t *testing.T) {
@@ -807,6 +1171,50 @@ func TestHandlerItemsRejectUnauthorized(t *testing.T) {
 	}
 }
 
+func TestHandlerItemsCollectionRejectsMethodNotAllowed(t *testing.T) {
+	t.Parallel()
+
+	for _, method := range []string{http.MethodHead, http.MethodPatch} {
+		method := method
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(method, "/api/v1/items", nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusMethodNotAllowed, domain.ErrorCodeInvalidRequest)
+
+			if got := recorder.Header().Get("Allow"); got != domain.ItemsCollectionAllowHeader() {
+				t.Fatalf("Allow header = %q, want %q", got, domain.ItemsCollectionAllowHeader())
+			}
+		})
+	}
+}
+
+func TestHandlerItemResourceRejectsMethodNotAllowed(t *testing.T) {
+	t.Parallel()
+
+	for _, method := range []string{http.MethodHead, http.MethodPost, http.MethodPatch} {
+		method := method
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(method, "/api/v1/items/itm_123", nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusMethodNotAllowed, domain.ErrorCodeInvalidRequest)
+
+			if got := recorder.Header().Get("Allow"); got != domain.ItemResourceAllowHeader() {
+				t.Fatalf("Allow header = %q, want %q", got, domain.ItemResourceAllowHeader())
+			}
+		})
+	}
+}
+
 func TestHandlerItemVersionConflict(t *testing.T) {
 	t.Parallel()
 
@@ -865,6 +1273,13 @@ func TestHandlerItemVersionConflict(t *testing.T) {
 			assertErrorResponse(t, recorder, http.StatusConflict, domain.ErrorCodeVersionConflict)
 		})
 	}
+}
+
+func newRequestWithPath(method, requestPath string) *http.Request {
+	req := httptest.NewRequest(method, "http://example.com/", nil)
+	req.URL = &url.URL{Path: requestPath, RawPath: requestPath}
+	req.RequestURI = requestPath
+	return req
 }
 
 func TestIntegrationNewHandlerAuthFlow(t *testing.T) {

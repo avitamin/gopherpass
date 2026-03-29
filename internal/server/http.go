@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +42,7 @@ type httpHandler struct {
 	auth        authActions
 	items       itemActions
 	authLimiter *authLimiter
+	mux         *http.ServeMux
 }
 
 func NewHandler(store *Store) http.Handler {
@@ -64,53 +66,85 @@ func NewHandler(store *Store) http.Handler {
 }
 
 func newHandler(auth authActions, items itemActions) http.Handler {
-	return &httpHandler{
+	h := &httpHandler{
 		auth:        auth,
 		items:       items,
 		authLimiter: newAuthLimiter(),
 	}
+
+	h.mux = h.newServeMux()
+
+	return h
 }
 
 func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch r.URL.Path {
-	case domain.HealthzEndpoint.Path:
-		if r.Method != domain.HealthzEndpoint.Method {
-			h.writeMethodNotAllowed(w, domain.HealthzEndpoint.Method)
-			return
-		}
-		h.handleHealthz(w)
-	case domain.RegisterEndpoint.Path:
-		if r.Method != domain.RegisterEndpoint.Method {
-			h.writeMethodNotAllowed(w, domain.RegisterEndpoint.Method)
-			return
-		}
-		h.handleRegister(w, r)
-	case domain.LoginEndpoint.Path:
-		if r.Method != domain.LoginEndpoint.Method {
-			h.writeMethodNotAllowed(w, domain.LoginEndpoint.Method)
-			return
-		}
-		h.handleLogin(w, r)
-	case domain.LogoutEndpoint.Path:
-		if r.Method != domain.LogoutEndpoint.Method {
-			h.writeMethodNotAllowed(w, domain.LogoutEndpoint.Method)
-			return
-		}
-		h.requireAuth(h.handleLogout).ServeHTTP(w, r)
-	case domain.ListItemsEndpoint.Path:
-		h.serveItemsCollection(w, r)
-	default:
-		if domain.IsItemResourcePath(r.URL.Path) {
-			h.serveItemResource(w, r)
-			return
-		}
-
-		h.writeError(w, http.StatusNotFound, domain.ErrorCodeNotFound, "resource not found")
+	if h == nil || h.mux == nil {
+		http.NotFound(w, r)
+		return
 	}
+	if !isCanonicalRequestPath(r.URL.Path) {
+		h.writeError(w, http.StatusNotFound, domain.ErrorCodeNotFound, "resource not found")
+		return
+	}
+
+	h.mux.ServeHTTP(w, r)
 }
 
 func (h *httpHandler) handleHealthz(w http.ResponseWriter) {
 	h.writeJSON(w, domain.HealthzEndpoint.SuccessStatus, domain.HealthResponse{Status: "ok"})
+}
+
+func (h *httpHandler) newServeMux() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc(domain.HealthzEndpoint.Path, h.serveHealthz)
+	mux.HandleFunc(domain.RegisterEndpoint.Path, h.serveRegister)
+	mux.HandleFunc(domain.LoginEndpoint.Path, h.serveLogin)
+	mux.HandleFunc(domain.LogoutEndpoint.Path, h.serveLogout)
+	mux.HandleFunc(domain.ListItemsEndpoint.Path, h.serveItemsCollection)
+	mux.HandleFunc(domain.GetItemEndpoint.Path, h.serveItemResource)
+	mux.HandleFunc("/", h.serveNotFound)
+
+	return mux
+}
+
+func (h *httpHandler) serveHealthz(w http.ResponseWriter, r *http.Request) {
+	if r.Method != domain.HealthzEndpoint.Method {
+		h.writeMethodNotAllowed(w, domain.HealthzEndpoint.Method)
+		return
+	}
+
+	h.handleHealthz(w)
+}
+
+func (h *httpHandler) serveRegister(w http.ResponseWriter, r *http.Request) {
+	if r.Method != domain.RegisterEndpoint.Method {
+		h.writeMethodNotAllowed(w, domain.RegisterEndpoint.Method)
+		return
+	}
+
+	h.handleRegister(w, r)
+}
+
+func (h *httpHandler) serveLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != domain.LoginEndpoint.Method {
+		h.writeMethodNotAllowed(w, domain.LoginEndpoint.Method)
+		return
+	}
+
+	h.handleLogin(w, r)
+}
+
+func (h *httpHandler) serveLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != domain.LogoutEndpoint.Method {
+		h.writeMethodNotAllowed(w, domain.LogoutEndpoint.Method)
+		return
+	}
+
+	h.requireAuth(h.handleLogout).ServeHTTP(w, r)
+}
+
+func (h *httpHandler) serveNotFound(w http.ResponseWriter, _ *http.Request) {
+	h.writeError(w, http.StatusNotFound, domain.ErrorCodeNotFound, "resource not found")
 }
 
 func (h *httpHandler) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -228,8 +262,8 @@ func (h *httpHandler) serveItemsCollection(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *httpHandler) serveItemResource(w http.ResponseWriter, r *http.Request) {
-	itemID, ok := domain.ItemIDFromPath(r.URL.Path)
-	if !ok {
+	itemID := r.PathValue("itemID")
+	if itemID == "" || strings.Contains(itemID, "/") {
 		h.writeError(w, http.StatusNotFound, domain.ErrorCodeNotFound, "resource not found")
 		return
 	}
@@ -603,4 +637,12 @@ func deleteItemVersion(r *http.Request) (int64, error) {
 	}
 
 	return version, nil
+}
+
+func isCanonicalRequestPath(requestPath string) bool {
+	if requestPath == "" || requestPath[0] != '/' {
+		return false
+	}
+
+	return path.Clean(requestPath) == requestPath
 }
