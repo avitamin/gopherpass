@@ -148,27 +148,24 @@ func (h *httpHandler) serveNotFound(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *httpHandler) handleRegister(w http.ResponseWriter, r *http.Request) {
-	var req domain.RegisterRequest
-	if err := decodeJSON(r, &req); err != nil {
+	username, password, ok := h.prepareAuthRequest(w, r, domain.RegisterEndpoint.Path, func(r *http.Request) (string, string, error) {
+		var req domain.RegisterRequest
+		if err := decodeJSON(r, &req); err != nil {
+			return "", "", err
+		}
+
+		return req.Username, req.Password, nil
+	})
+	if !ok {
+		return
+	}
+
+	if err := validateRegistrationPassword(password); err != nil {
 		h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, err.Error())
 		return
 	}
 
-	if h.rejectAuthThrottle(w, r, domain.RegisterEndpoint.Path) {
-		return
-	}
-
-	if err := validateAuthRequest(req.Username, req.Password); err != nil {
-		h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, err.Error())
-		return
-	}
-
-	if err := validateRegistrationPassword(req.Password); err != nil {
-		h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, err.Error())
-		return
-	}
-
-	user, err := h.auth.createUserOrErr(r.Context(), req.Username, req.Password)
+	user, err := h.auth.createUserOrErr(r.Context(), username, password)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrUsernameTaken):
@@ -194,22 +191,19 @@ func (h *httpHandler) handleRegister(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *httpHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
-	var req domain.LoginRequest
-	if err := decodeJSON(r, &req); err != nil {
-		h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, err.Error())
+	username, password, ok := h.prepareAuthRequest(w, r, domain.LoginEndpoint.Path, func(r *http.Request) (string, string, error) {
+		var req domain.LoginRequest
+		if err := decodeJSON(r, &req); err != nil {
+			return "", "", err
+		}
+
+		return req.Username, req.Password, nil
+	})
+	if !ok {
 		return
 	}
 
-	if h.rejectAuthThrottle(w, r, domain.LoginEndpoint.Path) {
-		return
-	}
-
-	if err := validateAuthRequest(req.Username, req.Password); err != nil {
-		h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, err.Error())
-		return
-	}
-
-	user, err := h.auth.authenticateUserOrErr(r.Context(), req.Username, req.Password)
+	user, err := h.auth.authenticateUserOrErr(r.Context(), username, password)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidCredentials):
@@ -595,6 +589,30 @@ func decodeJSON(r *http.Request, dst any) error {
 	}
 
 	return nil
+}
+
+func (h *httpHandler) prepareAuthRequest(
+	w http.ResponseWriter,
+	r *http.Request,
+	throttlePath string,
+	decodeCredentials func(*http.Request) (string, string, error),
+) (string, string, bool) {
+	username, password, err := decodeCredentials(r)
+	if err != nil {
+		h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, err.Error())
+		return "", "", false
+	}
+
+	if h.rejectAuthThrottle(w, r, throttlePath) {
+		return "", "", false
+	}
+
+	if err := validateAuthRequest(username, password); err != nil {
+		h.writeError(w, http.StatusBadRequest, domain.ErrorCodeInvalidRequest, err.Error())
+		return "", "", false
+	}
+
+	return username, password, true
 }
 
 func validateAuthRequest(username, password string) error {
