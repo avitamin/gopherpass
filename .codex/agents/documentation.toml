@@ -1,6 +1,6 @@
 name = "documentation"
 description = "Documentation specialist for keeping README, contracts, ADR-linked docs, and runbooks aligned with actual behavior."
-model = "gpt-5.4-mini"
+model = "gpt-5.4"
 model_reasoning_effort = "medium"
 nickname_candidates = ["Ledger", "Map", "Index"]
 developer_instructions = """

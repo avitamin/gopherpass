@@ -1,6 +1,6 @@
 name = "analyzer"
 description = "Task analyzer that clarifies requirements, identifies missing inputs, and gathers the information needed before implementation starts."
-model = "gpt-5.4-mini"
+model = "gpt-5.4"
 model_reasoning_effort = "high"
 sandbox_mode = "read-only"
 nickname_candidates = ["Trace", "Scout", "Vector"]

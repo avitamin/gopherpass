@@ -1,6 +1,6 @@
 name = "test"
 description = "Testing specialist for adding or tightening unit, integration, and regression coverage, then running focused verification."
-model = "gpt-5.4-mini"
+model = "gpt-5.4"
 model_reasoning_effort = "high"
 nickname_candidates = ["Probe", "Pulse", "Gauge"]
 developer_instructions = """
