@@ -143,38 +143,144 @@ func TestRunHelp(t *testing.T) {
 	}
 }
 
-func TestLoadConfigFromEnv(t *testing.T) {
-	t.Run("uses default address", func(t *testing.T) {
+func TestRunHelpAfterConfigFlag(t *testing.T) {
+	configPath := writeTempConfigFile(t, "postgres_dsn = 'postgres://from-file'\n")
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+
+	code := run([]string{"--config", configPath, "--help"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("run() exit code = %d, want 0", code)
+	}
+	if stdout.Len() == 0 {
+		t.Fatal("stdout is empty, want usage output")
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestLoadConfig(t *testing.T) {
+	t.Run("uses env over defaults", func(t *testing.T) {
 		t.Setenv(sharedconfig.EnvPostgresDSN, "postgres://example")
 		t.Setenv(sharedconfig.EnvServerAddr, "")
 
-		cfg, err := loadConfigFromEnv()
+		cfg, err := loadConfig(nil, os.Getenv, os.ReadFile)
 		if err != nil {
-			t.Fatalf("loadConfigFromEnv() error = %v", err)
+			t.Fatalf("loadConfig() error = %v", err)
 		}
 
 		if cfg.PostgresDSN != "postgres://example" {
 			t.Fatalf("PostgresDSN = %q, want %q", cfg.PostgresDSN, "postgres://example")
 		}
-
 		if cfg.ListenAddr != defaultListenAddr {
 			t.Fatalf("ListenAddr = %q, want %q", cfg.ListenAddr, defaultListenAddr)
 		}
 	})
 
-	t.Run("uses explicit address", func(t *testing.T) {
-		t.Setenv(sharedconfig.EnvPostgresDSN, "postgres://example")
-		t.Setenv(sharedconfig.EnvServerAddr, "127.0.0.1:9000")
+	t.Run("uses config file over defaults", func(t *testing.T) {
+		t.Setenv(sharedconfig.EnvPostgresDSN, "")
+		t.Setenv(sharedconfig.EnvServerAddr, "")
 
-		cfg, err := loadConfigFromEnv()
+		configPath := writeTempConfigFile(t, "listen_addr = '127.0.0.1:9000'\npostgres_dsn = 'postgres://from-file'\n")
+
+		cfg, err := loadConfig([]string{"--config", configPath}, os.Getenv, os.ReadFile)
 		if err != nil {
-			t.Fatalf("loadConfigFromEnv() error = %v", err)
+			t.Fatalf("loadConfig() error = %v", err)
 		}
 
 		if cfg.ListenAddr != "127.0.0.1:9000" {
 			t.Fatalf("ListenAddr = %q, want %q", cfg.ListenAddr, "127.0.0.1:9000")
 		}
+		if cfg.PostgresDSN != "postgres://from-file" {
+			t.Fatalf("PostgresDSN = %q, want %q", cfg.PostgresDSN, "postgres://from-file")
+		}
 	})
+
+	t.Run("uses single-dash config flag", func(t *testing.T) {
+		t.Setenv(sharedconfig.EnvPostgresDSN, "")
+		t.Setenv(sharedconfig.EnvServerAddr, "")
+
+		configPath := writeTempConfigFile(t, "listen_addr = '127.0.0.1:9300'\npostgres_dsn = 'postgres://from-file'\n")
+
+		cfg, err := loadConfig([]string{"-config", configPath}, os.Getenv, os.ReadFile)
+		if err != nil {
+			t.Fatalf("loadConfig() error = %v", err)
+		}
+
+		if cfg.ListenAddr != "127.0.0.1:9300" {
+			t.Fatalf("ListenAddr = %q, want %q", cfg.ListenAddr, "127.0.0.1:9300")
+		}
+		if cfg.PostgresDSN != "postgres://from-file" {
+			t.Fatalf("PostgresDSN = %q, want %q", cfg.PostgresDSN, "postgres://from-file")
+		}
+	})
+
+	t.Run("uses env over config file", func(t *testing.T) {
+		t.Setenv(sharedconfig.EnvPostgresDSN, "postgres://from-env")
+		t.Setenv(sharedconfig.EnvServerAddr, "127.0.0.1:9100")
+
+		configPath := writeTempConfigFile(t, "listen_addr = '127.0.0.1:9000'\npostgres_dsn = 'postgres://from-file'\n")
+
+		cfg, err := loadConfig([]string{"--config", configPath}, os.Getenv, os.ReadFile)
+		if err != nil {
+			t.Fatalf("loadConfig() error = %v", err)
+		}
+
+		if cfg.ListenAddr != "127.0.0.1:9100" {
+			t.Fatalf("ListenAddr = %q, want %q", cfg.ListenAddr, "127.0.0.1:9100")
+		}
+		if cfg.PostgresDSN != "postgres://from-env" {
+			t.Fatalf("PostgresDSN = %q, want %q", cfg.PostgresDSN, "postgres://from-env")
+		}
+	})
+
+	t.Run("uses flags over env and config file", func(t *testing.T) {
+		t.Setenv(sharedconfig.EnvPostgresDSN, "postgres://from-env")
+		t.Setenv(sharedconfig.EnvServerAddr, "127.0.0.1:9100")
+
+		configPath := writeTempConfigFile(t, "listen_addr = '127.0.0.1:9000'\npostgres_dsn = 'postgres://from-file'\n")
+
+		cfg, err := loadConfig([]string{
+			"--config", configPath,
+			"--listen-addr", "127.0.0.1:9200",
+			"--postgres-dsn", "postgres://from-flag",
+		}, os.Getenv, os.ReadFile)
+		if err != nil {
+			t.Fatalf("loadConfig() error = %v", err)
+		}
+
+		if cfg.ListenAddr != "127.0.0.1:9200" {
+			t.Fatalf("ListenAddr = %q, want %q", cfg.ListenAddr, "127.0.0.1:9200")
+		}
+		if cfg.PostgresDSN != "postgres://from-flag" {
+			t.Fatalf("PostgresDSN = %q, want %q", cfg.PostgresDSN, "postgres://from-flag")
+		}
+	})
+
+	t.Run("rejects invalid config file", func(t *testing.T) {
+		t.Setenv(sharedconfig.EnvPostgresDSN, "")
+		t.Setenv(sharedconfig.EnvServerAddr, "")
+
+		configPath := writeTempConfigFile(t, "postgres_dsn = 'postgres://from-file'\nextra = 'nope'\n")
+
+		_, err := loadConfig([]string{"--config", configPath}, os.Getenv, os.ReadFile)
+		if err == nil || !strings.Contains(err.Error(), "decode config file") {
+			t.Fatalf("loadConfig() error = %v, want config decode error", err)
+		}
+	})
+}
+
+func writeTempConfigFile(t *testing.T, contents string) string {
+	t.Helper()
+
+	path := t.TempDir() + "/server-config.toml"
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatalf("os.WriteFile() error = %v", err)
+	}
+
+	return path
 }
 
 func TestServeRejectsNilDependencies(t *testing.T) {

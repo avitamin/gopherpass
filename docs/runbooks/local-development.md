@@ -6,7 +6,7 @@
 
 Канонический source of truth:
 - цели сборки и тестов: `Makefile`
-- server runtime env vars: `go run ./cmd/gopherspass-server help`
+- server runtime config: `go run ./cmd/gopherspass-server help`
 - CLI команды и глобальные флаги: `go run . help`
 
 ## Требования
@@ -24,12 +24,25 @@ make dev-up
 make db-wait
 ```
 
-3. Запустите серверный бинарь:
+3. Запустите серверный бинарь.
+
+Вариант через env:
 
 ```bash
 GOPHERSPASS_POSTGRES_DSN='postgres://postgres:postgres@127.0.0.1:5433/postgres?sslmode=disable' \
 GOPHERSPASS_SERVER_ADDR='127.0.0.1:18080' \
 go run ./cmd/gopherspass-server
+```
+
+Вариант через config file:
+
+```bash
+cat > /tmp/gopherspass-server.toml <<'EOF'
+listen_addr = "127.0.0.1:18080"
+postgres_dsn = "postgres://postgres:postgres@127.0.0.1:5433/postgres?sslmode=disable"
+EOF
+
+go run ./cmd/gopherspass-server --config /tmp/gopherspass-server.toml
 ```
 
 4. Проверьте базовый bootstrap репозитория:
@@ -79,7 +92,7 @@ make test-integration
 - `make test-unit` в текущем Makefile также вызывает `go test ./...`.
 - `make test-integration` поднимает Postgres и запускает серверные интеграционные тесты из `./internal/server`.
 - `./bin/gopherspass-smoke help` печатает флаги и env vars для smoke binary.
-- `go run ./cmd/gopherspass-server help` печатает доступные server runtime env vars.
+- `go run ./cmd/gopherspass-server help` печатает доступные server runtime flags, env vars и порядок приоритета конфигурации.
 - `go run . help` печатает CLI-команды и глобальные флаги.
 
 ## Переменные окружения
@@ -94,6 +107,23 @@ make test-integration
 - `GOPHERSPASS_SMOKE_POSTGRES_DSN`
 - `GOPHERSPASS_SMOKE_SERVER_ADDR`
 - `GOPHERSPASS_SMOKE_TIMEOUT`
+
+## Приоритет server config
+
+`gopherspass-server` применяет значения в порядке:
+
+```text
+defaults < config file < env < flags
+```
+
+Поддерживаемый TOML config file содержит поля:
+
+```toml
+listen_addr = "127.0.0.1:18080"
+postgres_dsn = "postgres://postgres:postgres@127.0.0.1:5433/postgres?sslmode=disable"
+```
+
+Config file подключается через `--config <path>`. Затем те же значения могут быть переопределены через `GOPHERSPASS_SERVER_ADDR`, `GOPHERSPASS_POSTGRES_DSN`, `--listen-addr` и `--postgres-dsn`.
 
 По умолчанию интеграционные тесты используют DSN:
 

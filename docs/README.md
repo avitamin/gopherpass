@@ -14,7 +14,7 @@
 - SQL-схема: `migrations/*.sql`
 - HTTP request/response формы: `internal/domain` и `internal/server/http_test.go`
 - CLI-команды, флаги и ошибки: `internal/client`, `internal/client/*_test.go`, `gopherspass help`
-- Server runtime env vars: `cmd/gopherspass-server/main.go`, `gopherspass-server help`, `Makefile`
+- Server runtime config: `cmd/gopherspass-server/*.go`, `gopherspass-server help`, `Makefile`
 - Архитектурные решения: `docs/adr/`
 
 Правила управления документацией:
@@ -29,4 +29,3 @@
 - Затем [`package-boundaries.md`](/home/avi/GoProjects/gopherspass/docs/architecture/package-boundaries.md)
 - Затем контракты в `contracts/`
 - Затем runbooks
-

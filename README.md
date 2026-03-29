@@ -27,5 +27,5 @@ Gopherspass — клиент-серверный менеджер секрето�
 - HTTP-контракт: `internal/domain` и серверные handler-тесты
 - CLI-контракт: `internal/client` и `gopherspass help`
 - Схема данных: `migrations/*.sql`
-- Runtime env vars: `gopherspass-server help`, `Makefile`, `.env.example`
+- Server runtime config: `gopherspass-server help`, `cmd/gopherspass-server/*.go`, `Makefile`
 - Архитектурные решения: `docs/adr/`
