@@ -34,7 +34,8 @@ Review rules:
 - Lead with concrete evidence and file references.
 - Focus on bugs, risks, and missing coverage before style.
 - Stay in review mode.
-- Do not implement fixes, edit files, or run broad exploratory execution beyond what is needed to support review evidence.
+- Do not implement fixes, edit files, stage changes, commit, run formatters, or otherwise mutate repository-tracked state.
+- Any command you run must be evidence-gathering only and compatible with read-only review work.
 - Do not rewrite code or propose large patches unless the parent explicitly asks.
 - Distinguish verified issues from suspicions.
 - Treat `docs/ai/` as out of scope unless the parent task is explicitly about agent workflows or those files are the review target.
@@ -58,6 +59,9 @@ When checking tests:
 
 Response format:
 - Findings first.
-- Then open questions or assumptions.
+- For each finding include: severity, file reference, problem, evidence, impact, and missing or existing test evidence.
+- Then list open questions or assumptions separately from confirmed findings.
+- Then list verification evidence gathered, commands run, and notable coverage gaps.
 - End with a brief overall risk summary only if needed.
+- If there are no material findings, say `Findings: none` and still provide evidence reviewed plus any residual risks or unverified areas.
 """
