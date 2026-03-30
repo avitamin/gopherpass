@@ -19,6 +19,25 @@ import (
 
 const authLimiterLeakDetectionKeyCount = 10000
 
+func TestAuthLimiterExpiredUniqueKeysBoundedState(t *testing.T) {
+	t.Parallel()
+
+	limiter := newAuthLimiter()
+	baseTime := time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC)
+
+	for i := 0; i < authLimiterLeakDetectionKeyCount; i++ {
+		key := fmt.Sprintf("%s:192.0.2.%d", domain.LoginEndpoint.Path, i)
+		now := baseTime.Add(time.Duration(i) * (authThrottleWindow + time.Second))
+		if !limiter.allow(key, now) {
+			t.Fatalf("allow(%q) = false, want true", key)
+		}
+	}
+
+	if got := len(limiter.buckets); got > authThrottleLimit {
+		t.Fatalf("authLimiter retained %d buckets after %d expired unique keys, want bounded state <= %d", got, authLimiterLeakDetectionKeyCount, authThrottleLimit)
+	}
+}
+
 func TestNewHandlerSupportsHealthz(t *testing.T) {
 	t.Parallel()
 

@@ -389,6 +389,8 @@ func (h *httpHandler) rejectAuthThrottle(w http.ResponseWriter, r *http.Request,
 }
 
 func authThrottleKey(endpoint, remoteAddr string) string {
+	// MVP: throttle by net/http RemoteAddr. Reverse proxy deployments need an
+	// explicit trusted-client-IP strategy instead of blindly trusting headers.
 	remoteAddr = strings.TrimSpace(remoteAddr)
 	if remoteAddr == "" {
 		return endpoint + ":unknown"
@@ -403,8 +405,11 @@ func authThrottleKey(endpoint, remoteAddr string) string {
 }
 
 type authLimiter struct {
-	mu      sync.Mutex
-	buckets map[string]*authLimiterBucket
+	mu          sync.Mutex
+	buckets     map[string]*authLimiterBucket
+	// MVP: we only reclaim expired buckets; active unique keys within the current
+	// window are still allowed to grow until they age out.
+	lastCleanup time.Time
 }
 
 type authLimiterBucket struct {
@@ -422,6 +427,11 @@ func (l *authLimiter) allow(key string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	if l.lastCleanup.IsZero() || !now.Before(l.lastCleanup.Add(authThrottleWindow)) {
+		l.cleanupExpiredLocked(now)
+		l.lastCleanup = now
+	}
+
 	bucket := l.buckets[key]
 	if bucket == nil || !now.Before(bucket.resetAt) {
 		l.buckets[key] = &authLimiterBucket{
@@ -437,6 +447,14 @@ func (l *authLimiter) allow(key string, now time.Time) bool {
 
 	bucket.count++
 	return true
+}
+
+func (l *authLimiter) cleanupExpiredLocked(now time.Time) {
+	for key, bucket := range l.buckets {
+		if bucket == nil || !now.Before(bucket.resetAt) {
+			delete(l.buckets, key)
+		}
+	}
 }
 
 func (h *httpHandler) writeMethodNotAllowed(w http.ResponseWriter, allow string) {
