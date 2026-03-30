@@ -5,6 +5,7 @@
 Это runbook для локальной разработки.
 
 Канонический source of truth:
+
 - цели сборки и тестов: `Makefile`
 - server runtime config: `go run ./cmd/gopherspass-server help`
 - CLI команды и глобальные флаги: `go run . help`
@@ -54,7 +55,8 @@ go run . help
 go run . version
 ```
 
-Если `127.0.0.1:18080` уже занят, выберите любой свободный локальный адрес и используйте его последовательно в `GOPHERSPASS_SERVER_ADDR` и `curl`.
+Если `127.0.0.1:18080` уже занят, выберите любой свободный локальный адрес и используйте его последовательно в
+`GOPHERSPASS_SERVER_ADDR` и `curl`.
 
 5. Запускайте проверки:
 
@@ -68,7 +70,8 @@ go test ./...
 go test ./... -cover
 ```
 
-`make build` складывает локальные артефакты в `bin/` и использует локальные Go caches внутри репозитория, поэтому цель не зависит от глобальных `~/.cache/go-build` и `~/go/pkg/mod`.
+`make build` складывает локальные артефакты в `bin/` и использует локальные Go caches внутри репозитория, поэтому цель
+не зависит от глобальных `~/.cache/go-build` и `~/go/pkg/mod`.
 
 При необходимости можно отдельно принудительно перезапустить серверные integration checks без кэша:
 
@@ -76,7 +79,26 @@ go test ./... -cover
 make test-integration
 ```
 
-6. Полный ручной CLI smoke flow требует внешнего HTTPS endpoint поверх локального server binary. Репозиторий не содержит готовый reverse proxy или TLS-обертку для этого сценария. Если такой endpoint уже есть, используйте его в `--server`; для self-signed сертификатов добавьте `--insecure` и `GOPHERSPASS_ALLOW_INSECURE_TLS=1`.
+Для baseline performance measurement доступны отдельные benchmark targets:
+
+```bash
+make bench
+make bench-crypto
+make bench-store
+```
+
+- `make bench` последовательно запускает crypto и store benchmark'и.
+- `make bench-crypto` запускает только benchmark'и пакета `./internal/crypto`.
+- `make bench-store` поднимает локальный PostgreSQL при необходимости и запускает benchmark'и пакета
+  `./internal/server`.
+- Результаты каждого запуска сохраняются в `.cache/bench/<UTC-timestamp>/crypto.txt` и
+  `.cache/bench/<UTC-timestamp>/store.txt`.
+- Для точечного ручного запуска можно использовать `go test ./internal/crypto -run '^$' -bench . -benchmem` или
+  `GOPHERSPASS_RUN_BENCH_INTEGRATION=1 go test ./internal/server -run '^$' -bench '^BenchmarkStore' -benchmem`.
+
+6. Полный ручной CLI smoke flow требует внешнего HTTPS endpoint поверх локального server binary. Репозиторий не содержит
+   готовый reverse proxy или TLS-обертку для этого сценария. Если такой endpoint уже есть, используйте его в `--server`;
+   для self-signed сертификатов добавьте `--insecure` и `GOPHERSPASS_ALLOW_INSECURE_TLS=1`.
 
 ## Что делает Makefile
 
@@ -91,8 +113,13 @@ make test-integration
 - `make test` в текущем Makefile вызывает `go test ./...`, то есть запускает весь доступный набор тестов.
 - `make test-unit` в текущем Makefile также вызывает `go test ./...`.
 - `make test-integration` поднимает Postgres и запускает серверные интеграционные тесты из `./internal/server`.
+- `make bench` запускает все benchmark'и и пишет результаты в `.cache/bench/<UTC-timestamp>/`.
+- `make bench-crypto` запускает benchmark'и `./internal/crypto`.
+- `make bench-store` поднимает Postgres и запускает benchmark'и `./internal/server` с
+  `GOPHERSPASS_RUN_BENCH_INTEGRATION=1`.
 - `./bin/gopherspass-smoke help` печатает флаги и env vars для smoke binary.
-- `go run ./cmd/gopherspass-server help` печатает доступные server runtime flags, env vars и порядок приоритета конфигурации.
+- `go run ./cmd/gopherspass-server help` печатает доступные server runtime flags, env vars и порядок приоритета
+  конфигурации.
 - `go run . help` печатает CLI-команды и глобальные флаги.
 
 ## Переменные окружения
@@ -104,6 +131,7 @@ make test-integration
 - `GOPHERSPASS_POSTGRES_DSN`
 - `GOPHERSPASS_SERVER_ADDR`
 - `GOPHERSPASS_TEST_POSTGRES_DSN`
+- `GOPHERSPASS_RUN_BENCH_INTEGRATION`
 - `GOPHERSPASS_SMOKE_POSTGRES_DSN`
 - `GOPHERSPASS_SMOKE_SERVER_ADDR`
 - `GOPHERSPASS_SMOKE_TIMEOUT`
@@ -123,7 +151,8 @@ listen_addr = "127.0.0.1:18080"
 postgres_dsn = "postgres://postgres:postgres@127.0.0.1:5433/postgres?sslmode=disable"
 ```
 
-Config file подключается через `--config <path>`. Затем те же значения могут быть переопределены через `GOPHERSPASS_SERVER_ADDR`, `GOPHERSPASS_POSTGRES_DSN`, `--listen-addr` и `--postgres-dsn`.
+Config file подключается через `--config <path>`. Затем те же значения могут быть переопределены через
+`GOPHERSPASS_SERVER_ADDR`, `GOPHERSPASS_POSTGRES_DSN`, `--listen-addr` и `--postgres-dsn`.
 
 По умолчанию интеграционные тесты используют DSN:
 
@@ -131,4 +160,6 @@ Config file подключается через `--config <path>`. Затем т
 postgres://postgres:postgres@127.0.0.1:5433/postgres?sslmode=disable
 ```
 
-Smoke binary по умолчанию использует тот же DSN через fallback на `GOPHERSPASS_TEST_POSTGRES_DSN`, а для auth smoke генерирует уникальный username на каждый запуск, поэтому `make smoke` можно безопасно запускать повторно против одной и той же локальной БД.
+Smoke binary по умолчанию использует тот же DSN через fallback на `GOPHERSPASS_TEST_POSTGRES_DSN`, а для auth smoke
+генерирует уникальный username на каждый запуск, поэтому `make smoke` можно безопасно запускать повторно против одной и
+той же локальной БД.

@@ -866,7 +866,7 @@ func TestOpenStoreRejectsEmptyDSN(t *testing.T) {
 	}
 }
 
-func resetIntegrationSchema(t *testing.T, ctx context.Context, db *sql.DB) {
+func resetIntegrationSchema(t testing.TB, ctx context.Context, db *sql.DB) {
 	t.Helper()
 
 	if err := ApplyMigrations(ctx, db); err != nil {

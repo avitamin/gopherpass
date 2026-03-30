@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/avitamin/gopherspass/internal/domain"
 )
+
+const authLimiterLeakDetectionKeyCount = 10000
 
 func TestNewHandlerSupportsHealthz(t *testing.T) {
 	t.Parallel()
@@ -647,6 +650,31 @@ func TestHandlerLoginThrottlesRepeatedAttempts(t *testing.T) {
 	handler.ServeHTTP(recorder, request)
 
 	assertErrorResponse(t, recorder, http.StatusTooManyRequests, domain.ErrorCodeInvalidRequest)
+}
+
+// This benchmark is an intentional leak detector for the current authLimiter implementation.
+// It advances time past the throttle window on every unique key, so expired buckets should not
+// accumulate without bound in a bounded-state implementation.
+func BenchmarkAuthLimiterExpiredUniqueKeysBoundedState(b *testing.B) {
+	limiter := newAuthLimiter()
+	baseTime := time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+
+	for i := 0; i < authLimiterLeakDetectionKeyCount; i++ {
+		key := fmt.Sprintf("%s:192.0.2.%d", domain.LoginEndpoint.Path, i)
+		now := baseTime.Add(time.Duration(i) * (authThrottleWindow + time.Second))
+		if !limiter.allow(key, now) {
+			b.Fatalf("allow(%q) = false, want true", key)
+		}
+	}
+
+	b.StopTimer()
+
+	if got := len(limiter.buckets); got > authThrottleLimit {
+		b.Fatalf("authLimiter retained %d buckets after %d expired unique keys, want bounded state <= %d", got, authLimiterLeakDetectionKeyCount, authThrottleLimit)
+	}
 }
 
 func TestHandlerLogin(t *testing.T) {

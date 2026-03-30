@@ -7,6 +7,9 @@ GO_BUILD_CACHE ?= $(CURDIR)/.cache/go-build
 GO_MOD_CACHE ?= $(CURDIR)/.cache/go-mod
 VERSION ?= dev
 BUILD_DATE ?= $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
+BENCH_DIR ?= $(CURDIR)/.cache/bench
+BENCH_RUN_ID ?= $(shell date -u +"%Y%m%dT%H%M%SZ")
+BENCH_OUT_DIR ?= $(BENCH_DIR)/$(BENCH_RUN_ID)
 
 POSTGRES_DB ?= postgres
 POSTGRES_USER ?= postgres
@@ -17,7 +20,7 @@ GOPHERSPASS_TEST_POSTGRES_DSN ?= postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD
 GOPHERSPASS_SMOKE_POSTGRES_DSN ?= $(GOPHERSPASS_TEST_POSTGRES_DSN)
 GOPHERSPASS_SMOKE_TIMEOUT ?= 2m
 
-.PHONY: help dev-up dev-down dev-logs dev-ps db-wait db-reset test test-unit test-integration build smoke smoke-ci fmt
+.PHONY: help dev-up dev-down dev-logs dev-ps db-wait db-reset test test-unit test-integration bench bench-crypto bench-store build smoke smoke-ci fmt
 
 help:
 	@printf "%s\n" \
@@ -32,6 +35,9 @@ help:
 		"  make build              - build CLI, server, and smoke binaries into $(BIN_DIR)/" \
 		"  make smoke              - run the smoke binary against local PostgreSQL" \
 		"  make smoke-ci           - run the smoke binary against an existing PostgreSQL" \
+		"  make bench              - run crypto and store benchmarks and save results under .cache/bench/" \
+		"  make bench-crypto       - run crypto benchmarks and save results to a benchmark artifact file" \
+		"  make bench-store        - run PostgreSQL-backed store benchmarks and save results to a benchmark artifact file" \
 		"  make test               - run the full go test ./... suite" \
 		"  make test-unit          - currently same as make test (go test ./...)" \
 		"  make test-integration   - start PostgreSQL and rerun server integration tests"
@@ -89,3 +95,14 @@ test-unit:
 
 test-integration: db-wait
 	GOPHERSPASS_RUN_INTEGRATION=1 GOPHERSPASS_TEST_POSTGRES_DSN="$(GOPHERSPASS_TEST_POSTGRES_DSN)" $(GO) test ./internal/server -count=1
+
+bench: bench-crypto bench-store
+	@printf "Benchmark results saved under %s\n" "$(BENCH_OUT_DIR)"
+
+bench-crypto:
+	@mkdir -p "$(BENCH_OUT_DIR)"
+	@set -o pipefail; $(GO) test ./internal/crypto -run '^$$' -bench . -benchmem -count=5 -cpu=1 | tee "$(BENCH_OUT_DIR)/crypto.txt"
+
+bench-store: db-wait
+	@mkdir -p "$(BENCH_OUT_DIR)"
+	@set -o pipefail; GOPHERSPASS_RUN_BENCH_INTEGRATION=1 GOPHERSPASS_TEST_POSTGRES_DSN="$(GOPHERSPASS_TEST_POSTGRES_DSN)" $(GO) test ./internal/server -run '^$$' -bench '^BenchmarkStore' -benchmem -count=3 -cpu=1 | tee "$(BENCH_OUT_DIR)/store.txt"
