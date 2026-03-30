@@ -1,5 +1,16 @@
 # Спецификация CLI Gopherspass
 
+## Статус документа
+
+Это человекочитаемый CLI-контракт для разработчиков и AI-агентов.
+
+Канонический source of truth:
+- команда `gopherspass help`
+- пакет `internal/client`
+- CLI-тесты в `internal/client/*_test.go`
+
+Документ описывает поведение и инварианты, но не должен становиться вторым независимым источником истины по всем флагам и строкам вывода.
+
 ## Цель
 
 CLI является основным пользовательским интерфейсом Gopherspass в MVP.
@@ -29,15 +40,18 @@ CLI является основным пользовательским инте�
 - `--server <url>`: базовый HTTPS URL сервера
 - `--timeout <duration>`: таймаут запроса
 - `--output <format>`: `text` или `json`
-- `--insecure`: отключение проверки TLS-сертификата только для локальной разработки
+- `--insecure`: отключение проверки TLS-сертификата только для локальной разработки при `GOPHERSPASS_ALLOW_INSECURE_TLS=1`
 
 Примечания:
 - клиент принимает только `https://` base URL
 - для команд `list`, `get`, `add`, `update`, `delete`, `logout` по умолчанию используется сервер из активной локальной сессии
 - для команд `list`, `get`, `add`, `update`, `delete` флаг `--server` допустим только если совпадает с сервером в активной сессии
-- команда `logout` принимает `--server` без дополнительной проверки совпадения и отправляет текущий bearer token на указанный HTTPS host
+- команда `logout` принимает `--server` только если он совпадает с сервером в активной локальной сессии
+- команда `logout` успешна только при ответе `204 No Content` от активного сервера
 
 ## Bootstrap-порядок
+
+Подробный локальный bootstrap и команды разработки находятся в [`../runbooks/local-development.md`](/home/avi/GoProjects/gopherspass/docs/runbooks/local-development.md).
 
 ### Базовый bootstrap на чистом checkout
 
@@ -79,13 +93,16 @@ go run . version
 make build
 ./bin/gopherspass version
 ./bin/gopherspass-server version
+./bin/gopherspass-smoke help
+make smoke
 go test ./...
 go test ./... -cover
 ```
 
-`make build` собирает два бинарника в `bin/`:
+`make build` собирает три бинарника в `bin/`:
 - `./bin/gopherspass`
 - `./bin/gopherspass-server`
+- `./bin/gopherspass-smoke`
 
 ### Полный ручной CLI smoke flow
 
@@ -93,7 +110,7 @@ go test ./... -cover
 
 Если у вас уже есть внешний HTTPS endpoint поверх локального server binary:
 - используйте его в `--server`
-- для self-signed сертификата добавьте `--insecure`
+- для self-signed сертификата добавьте `--insecure` и `GOPHERSPASS_ALLOW_INSECURE_TLS=1`
 - выполняйте `register`, `login`, `list`, `get`, `add`, `update`, `delete`, `logout` уже против этого HTTPS URL
 
 ## Команда версии
@@ -146,7 +163,8 @@ login successful
 - инвалидирует текущую сессию на сервере, если это возможно
 - удаляет локальный токен сессии
 - без `--server` использует URL из активной локальной сессии
-- c `--server` отправляет текущий bearer token на явно указанный HTTPS host без дополнительной проверки совпадения
+- c `--server` допускает только same-origin override, совпадающий с сервером активной сессии
+- удаляет локальную сессию только после успешного `204 No Content`
 
 Успешный вывод:
 

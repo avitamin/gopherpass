@@ -2,8 +2,15 @@ package domain
 
 import "time"
 
+const EncryptionMetadataVersionV1 = 1
+
 type HealthResponse struct {
 	Status string `json:"status"`
+}
+
+type EncryptionMetadata struct {
+	Version int    `json:"version"`
+	Salt    string `json:"salt"`
 }
 
 type RegisterRequest struct {
@@ -12,7 +19,8 @@ type RegisterRequest struct {
 }
 
 type RegisterResponse struct {
-	UserID string `json:"user_id"`
+	UserID             string             `json:"user_id"`
+	EncryptionMetadata EncryptionMetadata `json:"encryption_metadata"`
 }
 
 type LoginRequest struct {
@@ -21,6 +29,7 @@ type LoginRequest struct {
 }
 
 type LoginResponse struct {
-	Token     string    `json:"token"`
-	ExpiresAt time.Time `json:"expires_at"`
+	Token              string             `json:"token"`
+	ExpiresAt          time.Time          `json:"expires_at"`
+	EncryptionMetadata EncryptionMetadata `json:"encryption_metadata"`
 }

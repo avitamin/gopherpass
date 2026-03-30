@@ -20,12 +20,16 @@ import (
 
 const defaultTimeout = 30 * time.Second
 
+const insecureTLSWarningMessage = "warning: insecure TLS mode enabled; certificate verification is disabled"
+
 type Config struct {
-	BaseURL     string
-	Timeout     time.Duration
-	InsecureTLS bool
-	Token       string
-	HTTPClient  *http.Client
+	BaseURL          string
+	Timeout          time.Duration
+	InsecureTLS      bool
+	AllowInsecureTLS bool
+	WarningWriter    io.Writer
+	Token            string
+	HTTPClient       *http.Client
 }
 
 type Client struct {
@@ -73,6 +77,14 @@ func New(cfg Config) (*Client, error) {
 	if !strings.EqualFold(parsedURL.Scheme, "https") {
 		return nil, errors.New("base URL must use https")
 	}
+	if cfg.InsecureTLS {
+		if !cfg.AllowInsecureTLS {
+			return nil, errors.New("insecure TLS mode requires explicit opt-in")
+		}
+		if cfg.WarningWriter != nil {
+			fmt.Fprintln(cfg.WarningWriter, insecureTLSWarningMessage)
+		}
+	}
 
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
@@ -104,7 +116,7 @@ func (c *Client) SetToken(token string) {
 
 func (c *Client) Register(ctx context.Context, req domain.RegisterRequest) (*domain.RegisterResponse, error) {
 	var response domain.RegisterResponse
-	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/auth/register", nil, req, http.StatusCreated, &response); err != nil {
+	if err := c.doJSON(ctx, domain.RegisterEndpoint.Method, domain.RegisterEndpoint.Path, nil, req, domain.RegisterEndpoint.SuccessStatus, &response); err != nil {
 		return nil, err
 	}
 
@@ -113,7 +125,7 @@ func (c *Client) Register(ctx context.Context, req domain.RegisterRequest) (*dom
 
 func (c *Client) Login(ctx context.Context, req domain.LoginRequest) (*domain.LoginResponse, error) {
 	var response domain.LoginResponse
-	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/auth/login", nil, req, http.StatusOK, &response); err != nil {
+	if err := c.doJSON(ctx, domain.LoginEndpoint.Method, domain.LoginEndpoint.Path, nil, req, domain.LoginEndpoint.SuccessStatus, &response); err != nil {
 		return nil, err
 	}
 
@@ -121,12 +133,12 @@ func (c *Client) Login(ctx context.Context, req domain.LoginRequest) (*domain.Lo
 }
 
 func (c *Client) Logout(ctx context.Context) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/auth/logout", nil, nil, http.StatusNoContent, nil)
+	return c.doJSON(ctx, domain.LogoutEndpoint.Method, domain.LogoutEndpoint.Path, nil, nil, domain.LogoutEndpoint.SuccessStatus, nil)
 }
 
 func (c *Client) CreateItem(ctx context.Context, req domain.CreateItemRequest) (*domain.CreateItemResponse, error) {
 	var response domain.CreateItemResponse
-	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/items", nil, req, http.StatusCreated, &response); err != nil {
+	if err := c.doJSON(ctx, domain.CreateItemEndpoint.Method, domain.CreateItemEndpoint.Path, nil, req, domain.CreateItemEndpoint.SuccessStatus, &response); err != nil {
 		return nil, err
 	}
 
@@ -135,7 +147,7 @@ func (c *Client) CreateItem(ctx context.Context, req domain.CreateItemRequest) (
 
 func (c *Client) ListItems(ctx context.Context) (*domain.ListItemsResponse, error) {
 	var response domain.ListItemsResponse
-	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/items", nil, nil, http.StatusOK, &response); err != nil {
+	if err := c.doJSON(ctx, domain.ListItemsEndpoint.Method, domain.ListItemsEndpoint.Path, nil, nil, domain.ListItemsEndpoint.SuccessStatus, &response); err != nil {
 		return nil, err
 	}
 
@@ -144,7 +156,7 @@ func (c *Client) ListItems(ctx context.Context) (*domain.ListItemsResponse, erro
 
 func (c *Client) GetItem(ctx context.Context, itemID string) (*domain.ItemEnvelope, error) {
 	var response domain.ItemEnvelope
-	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/items/"+url.PathEscape(strings.TrimSpace(itemID)), nil, nil, http.StatusOK, &response); err != nil {
+	if err := c.doJSON(ctx, domain.GetItemEndpoint.Method, domain.ItemResourcePath(itemID), nil, nil, domain.GetItemEndpoint.SuccessStatus, &response); err != nil {
 		return nil, err
 	}
 
@@ -153,7 +165,7 @@ func (c *Client) GetItem(ctx context.Context, itemID string) (*domain.ItemEnvelo
 
 func (c *Client) UpdateItem(ctx context.Context, itemID string, req domain.UpdateItemRequest) (*domain.UpdateItemResponse, error) {
 	var response domain.UpdateItemResponse
-	if err := c.doJSON(ctx, http.MethodPut, "/api/v1/items/"+url.PathEscape(strings.TrimSpace(itemID)), nil, req, http.StatusOK, &response); err != nil {
+	if err := c.doJSON(ctx, domain.UpdateItemEndpoint.Method, domain.ItemResourcePath(itemID), nil, req, domain.UpdateItemEndpoint.SuccessStatus, &response); err != nil {
 		return nil, err
 	}
 
@@ -164,7 +176,7 @@ func (c *Client) DeleteItem(ctx context.Context, itemID string, version int64) e
 	query := url.Values{}
 	query.Set("version", strconv.FormatInt(version, 10))
 
-	return c.doJSON(ctx, http.MethodDelete, "/api/v1/items/"+url.PathEscape(strings.TrimSpace(itemID)), query, nil, http.StatusNoContent, nil)
+	return c.doJSON(ctx, domain.DeleteItemEndpoint.Method, domain.ItemResourcePath(itemID), query, nil, domain.DeleteItemEndpoint.SuccessStatus, nil)
 }
 
 func (c *Client) doJSON(ctx context.Context, method, endpoint string, query url.Values, requestBody any, expectedStatus int, responseBody any) error {
@@ -258,17 +270,11 @@ func decodeAPIError(response *http.Response) error {
 }
 
 func decodeJSONResponse(body io.Reader, target any) error {
-	decoder := json.NewDecoder(body)
-	decoder.DisallowUnknownFields()
-
-	if err := decoder.Decode(target); err != nil {
-		return err
-	}
-
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		if err == nil {
+	if err := domain.DecodeStrictJSON(body, target); err != nil {
+		if errors.Is(err, domain.ErrExtraJSONValues) {
 			return errors.New("response body must contain a single JSON object")
 		}
+
 		return err
 	}
 

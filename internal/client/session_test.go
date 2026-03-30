@@ -6,7 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/avitamin/gopherspass/internal/domain"
 )
 
 func TestSessionStoreWriteReadDelete(t *testing.T) {
@@ -20,8 +23,9 @@ func TestSessionStoreWriteReadDelete(t *testing.T) {
 	}
 
 	want := Session{
-		Token:     "opaque-session-token",
-		ServerURL: "https://vault.example.test",
+		Token:              "opaque-session-token",
+		ServerURL:          "https://vault.example.test",
+		EncryptionMetadata: supportedTestEncryptionMetadata(),
 	}
 
 	if err := store.Write(want); err != nil {
@@ -37,7 +41,7 @@ func TestSessionStoreWriteReadDelete(t *testing.T) {
 		t.Fatalf("session file stat error = %v", err)
 	}
 
-	var raw map[string]string
+	var raw map[string]json.RawMessage
 	data, err := os.ReadFile(sessionPath)
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
@@ -46,14 +50,29 @@ func TestSessionStoreWriteReadDelete(t *testing.T) {
 		t.Fatalf("json.Unmarshal() error = %v", err)
 	}
 
-	if len(raw) != 2 {
-		t.Fatalf("session file keys = %d, want 2", len(raw))
+	if len(raw) != 3 {
+		t.Fatalf("session file keys = %d, want 3", len(raw))
 	}
-	if raw["token"] != want.Token {
-		t.Fatalf("token = %q, want %q", raw["token"], want.Token)
+	var token string
+	if err := json.Unmarshal(raw["token"], &token); err != nil {
+		t.Fatalf("json.Unmarshal(token) error = %v", err)
 	}
-	if raw["server_url"] != want.ServerURL {
-		t.Fatalf("server_url = %q, want %q", raw["server_url"], want.ServerURL)
+	if token != want.Token {
+		t.Fatalf("token = %q, want %q", token, want.Token)
+	}
+	var serverURL string
+	if err := json.Unmarshal(raw["server_url"], &serverURL); err != nil {
+		t.Fatalf("json.Unmarshal(server_url) error = %v", err)
+	}
+	if serverURL != want.ServerURL {
+		t.Fatalf("server_url = %q, want %q", serverURL, want.ServerURL)
+	}
+	var encryptionMetadata domain.EncryptionMetadata
+	if err := json.Unmarshal(raw["encryption_metadata"], &encryptionMetadata); err != nil {
+		t.Fatalf("json.Unmarshal(encryption_metadata) error = %v", err)
+	}
+	if encryptionMetadata != want.EncryptionMetadata {
+		t.Fatalf("encryption_metadata = %+v, want %+v", encryptionMetadata, want.EncryptionMetadata)
 	}
 
 	if runtime.GOOS != "windows" {
@@ -132,5 +151,65 @@ func TestSessionStorePathUsesUserConfigDir(t *testing.T) {
 	want := filepath.Join(configDir, sessionDirName, sessionFileName)
 	if got != want {
 		t.Fatalf("Path() = %q, want %q", got, want)
+	}
+}
+
+func TestSessionStoreReadRejectsUnknownFields(t *testing.T) {
+	t.Parallel()
+
+	configDir := t.TempDir()
+	store := &SessionStore{
+		configDir: func() (string, error) {
+			return configDir, nil
+		},
+	}
+
+	sessionPath, err := store.Path()
+	if err != nil {
+		t.Fatalf("Path() error = %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(sessionPath), 0o700); err != nil {
+		t.Fatalf("MkdirAll() error = %v", err)
+	}
+	if err := os.WriteFile(sessionPath, []byte(`{"token":"token","server_url":"https://vault.example.test","encryption_metadata":{"version":1,"salt":"c2FsdA=="},"extra":true}`), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	_, err = store.Read()
+	if err == nil {
+		t.Fatal("Read() error = nil, want decode error")
+	}
+	if !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("Read() error = %q, want unknown field", err)
+	}
+}
+
+func TestSessionStoreReadRejectsMultipleJSONObjects(t *testing.T) {
+	t.Parallel()
+
+	configDir := t.TempDir()
+	store := &SessionStore{
+		configDir: func() (string, error) {
+			return configDir, nil
+		},
+	}
+
+	sessionPath, err := store.Path()
+	if err != nil {
+		t.Fatalf("Path() error = %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(sessionPath), 0o700); err != nil {
+		t.Fatalf("MkdirAll() error = %v", err)
+	}
+	if err := os.WriteFile(sessionPath, []byte(`{"token":"token","server_url":"https://vault.example.test","encryption_metadata":{"version":1,"salt":"c2FsdA=="}}{"token":"other"}`), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	_, err = store.Read()
+	if err == nil {
+		t.Fatal("Read() error = nil, want decode error")
+	}
+	if err.Error() != "session file must contain a single JSON object" {
+		t.Fatalf("Read() error = %q, want single JSON object message", err)
 	}
 }

@@ -11,20 +11,19 @@ import (
 	"time"
 
 	"github.com/avitamin/gopherspass/internal/buildinfo"
+	sharedconfig "github.com/avitamin/gopherspass/internal/config"
 	"github.com/avitamin/gopherspass/internal/server"
 )
 
 const (
-	defaultListenAddr = "127.0.0.1:8080"
-	envListenAddr     = "GOPHERSPASS_SERVER_ADDR"
-	envPostgresDSN    = "GOPHERSPASS_POSTGRES_DSN"
-	shutdownTimeout   = 5 * time.Second
+	defaultListenAddr       = sharedconfig.DefaultServerListenAddr
+	shutdownTimeout         = 5 * time.Second
+	serverReadHeaderTimeout = 5 * time.Second
+	serverReadTimeout       = 30 * time.Second
+	serverWriteTimeout      = 30 * time.Second
+	serverIdleTimeout       = 60 * time.Second
+	serverMaxHeaderBytes    = 1 << 20
 )
-
-type config struct {
-	ListenAddr  string
-	PostgresDSN string
-}
 
 func main() {
 	os.Exit(runContext(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
@@ -35,8 +34,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 {
-		switch args[0] {
+	for _, arg := range args {
+		switch arg {
 		case "version", "-version", "--version":
 			fmt.Fprint(stdout, buildinfo.Text())
 			return 0
@@ -46,7 +45,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		}
 	}
 
-	cfg, err := loadConfigFromEnv()
+	cfg, err := loadConfig(args, os.Getenv, os.ReadFile)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		printUsage(stderr)
@@ -74,19 +73,6 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	return 0
 }
 
-func loadConfigFromEnv() (config, error) {
-	cfg := config{
-		ListenAddr:  stringsOrDefault(os.Getenv(envListenAddr), defaultListenAddr),
-		PostgresDSN: os.Getenv(envPostgresDSN),
-	}
-
-	if cfg.PostgresDSN == "" {
-		return config{}, fmt.Errorf("%s is required", envPostgresDSN)
-	}
-
-	return cfg, nil
-}
-
 func serve(ctx context.Context, listener net.Listener, stderr io.Writer, store *server.Store) error {
 	if listener == nil {
 		return errors.New("nil listener")
@@ -98,9 +84,7 @@ func serve(ctx context.Context, listener net.Listener, stderr io.Writer, store *
 	defer listener.Close()
 	defer store.Close()
 
-	httpServer := &http.Server{
-		Handler: server.NewHandler(store),
-	}
+	httpServer := newHTTPServer(server.NewHandler(store))
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -131,16 +115,25 @@ func serve(ctx context.Context, listener net.Listener, stderr io.Writer, store *
 	}
 }
 
-func stringsOrDefault(value, fallback string) string {
-	if value == "" {
-		return fallback
+func newHTTPServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: serverReadHeaderTimeout,
+		ReadTimeout:       serverReadTimeout,
+		WriteTimeout:      serverWriteTimeout,
+		IdleTimeout:       serverIdleTimeout,
+		MaxHeaderBytes:    serverMaxHeaderBytes,
 	}
-
-	return value
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: gopherspass-server [version]")
+	fmt.Fprintln(w, "usage: gopherspass-server [flags]")
 	fmt.Fprintln(w, "")
-	fmt.Fprintf(w, "env:\n  %s   listen address (default %s)\n  %s   postgres dsn\n", envListenAddr, defaultListenAddr, envPostgresDSN)
+	fmt.Fprintln(w, "flags:")
+	fmt.Fprintln(w, "  --config <path>         TOML config file path")
+	fmt.Fprintf(w, "  --listen-addr <addr>    listen address (env %s, default %s)\n", sharedconfig.EnvServerAddr, defaultListenAddr)
+	fmt.Fprintf(w, "  --postgres-dsn <dsn>    postgres dsn (env %s)\n", sharedconfig.EnvPostgresDSN)
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "precedence:")
+	fmt.Fprintln(w, "  defaults < config file < env < flags")
 }

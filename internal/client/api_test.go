@@ -1,9 +1,11 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -55,7 +57,10 @@ func TestClientOmitsBearerTokenWhenSessionIsEmpty(t *testing.T) {
 		gotAuthorization = r.Header.Get("Authorization")
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]any{"user_id": "usr_123"})
+		_ = json.NewEncoder(w).Encode(domain.RegisterResponse{
+			UserID:             "usr_123",
+			EncryptionMetadata: supportedTestEncryptionMetadata(),
+		})
 	}))
 	t.Cleanup(server.Close)
 
@@ -67,12 +72,15 @@ func TestClientOmitsBearerTokenWhenSessionIsEmpty(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	_, err = client.Register(context.Background(), domain.RegisterRequest{
+	response, err := client.Register(context.Background(), domain.RegisterRequest{
 		Username: "alice",
 		Password: "correct horse battery staple",
 	})
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
+	}
+	if response.UserID != "usr_123" || response.EncryptionMetadata != supportedTestEncryptionMetadata() {
+		t.Fatalf("register response = %+v", response)
 	}
 
 	if gotAuthorization != "" {
@@ -96,9 +104,10 @@ func TestClientUsesConfiguredTimeoutAndInsecureTLS(t *testing.T) {
 	t.Parallel()
 
 	client, err := New(Config{
-		BaseURL:     "https://example.com",
-		Timeout:     5 * time.Second,
-		InsecureTLS: true,
+		BaseURL:          "https://example.com",
+		Timeout:          5 * time.Second,
+		InsecureTLS:      true,
+		AllowInsecureTLS: true,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -106,6 +115,48 @@ func TestClientUsesConfiguredTimeoutAndInsecureTLS(t *testing.T) {
 
 	if client.httpClient.Timeout != 5*time.Second {
 		t.Fatalf("timeout = %v, want %v", client.httpClient.Timeout, 5*time.Second)
+	}
+
+	transport, ok := client.httpClient.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport type = %T, want *http.Transport", client.httpClient.Transport)
+	}
+	if transport.TLSClientConfig == nil || !transport.TLSClientConfig.InsecureSkipVerify {
+		t.Fatal("TLSClientConfig.InsecureSkipVerify = false, want true")
+	}
+}
+
+func TestNewRejectsInsecureTLSWithoutOptIn(t *testing.T) {
+	t.Parallel()
+
+	_, err := New(Config{
+		BaseURL:     "https://example.com",
+		InsecureTLS: true,
+	})
+	if err == nil {
+		t.Fatal("New() error = nil, want policy error")
+	}
+	if !strings.Contains(err.Error(), "explicit opt-in") {
+		t.Fatalf("New() error = %q, want explicit opt-in message", err)
+	}
+}
+
+func TestNewAllowsInsecureTLSWithOptInAndWarns(t *testing.T) {
+	t.Parallel()
+
+	var stderr bytes.Buffer
+	client, err := New(Config{
+		BaseURL:          "https://example.com",
+		InsecureTLS:      true,
+		AllowInsecureTLS: true,
+		WarningWriter:    &stderr,
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	if stderr.String() != insecureTLSWarningMessage+"\n" {
+		t.Fatalf("warning = %q, want %q", stderr.String(), insecureTLSWarningMessage+"\n")
 	}
 
 	transport, ok := client.httpClient.Transport.(*http.Transport)
@@ -143,15 +194,16 @@ func TestClientLogin(t *testing.T) {
 		}
 
 		var req domain.LoginRequest
-		decodeRequestJSON(t, r, &req)
+		req = decodeRequestJSON[domain.LoginRequest](t, r)
 		if req.Username != "alice" || req.Password != "secret" {
 			t.Fatalf("login request = %+v", req)
 		}
 
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(domain.LoginResponse{
-			Token:     "opaque-session-token",
-			ExpiresAt: time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC),
+			Token:              "opaque-session-token",
+			ExpiresAt:          time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC),
+			EncryptionMetadata: supportedTestEncryptionMetadata(),
 		})
 	})
 
@@ -166,6 +218,9 @@ func TestClientLogin(t *testing.T) {
 
 	if response.Token != "opaque-session-token" {
 		t.Fatalf("token = %q, want %q", response.Token, "opaque-session-token")
+	}
+	if response.EncryptionMetadata != supportedTestEncryptionMetadata() {
+		t.Fatalf("encryption metadata = %+v, want %+v", response.EncryptionMetadata, supportedTestEncryptionMetadata())
 	}
 }
 
@@ -204,7 +259,7 @@ func TestClientCreateItem(t *testing.T) {
 		}
 
 		var req domain.CreateItemRequest
-		decodeRequestJSON(t, r, &req)
+		req = decodeRequestJSON[domain.CreateItemRequest](t, r)
 		if req.Type != domain.ItemTypeText || req.Ciphertext != "ciphertext" || req.Nonce != "nonce" {
 			t.Fatalf("create item request = %+v", req)
 		}
@@ -277,7 +332,7 @@ func TestClientUpdateItem(t *testing.T) {
 		}
 
 		var req domain.UpdateItemRequest
-		decodeRequestJSON(t, r, &req)
+		req = decodeRequestJSON[domain.UpdateItemRequest](t, r)
 		if req.Type != domain.ItemTypeText || req.Version != 3 {
 			t.Fatalf("update item request = %+v", req)
 		}
@@ -366,6 +421,44 @@ func TestClientReturnsStructuredAPIError(t *testing.T) {
 	}
 	if apiErr.Error() != "version_conflict: stale version" {
 		t.Fatalf("Error() = %q, want %q", apiErr.Error(), "version_conflict: stale version")
+	}
+}
+
+func TestClientRejectsResponseWithUnknownFields(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[],"unexpected":true}`))
+	}))
+	t.Cleanup(server.Close)
+
+	client := newTestClient(t, server.URL, server.Client(), "opaque-session-token")
+	_, err := client.ListItems(context.Background())
+	if err == nil {
+		t.Fatal("ListItems() error = nil, want decode error")
+	}
+	if !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("ListItems() error = %q, want unknown field", err)
+	}
+}
+
+func TestClientRejectsResponseWithMultipleJSONObjects(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[]}{"items":[]}`))
+	}))
+	t.Cleanup(server.Close)
+
+	client := newTestClient(t, server.URL, server.Client(), "opaque-session-token")
+	_, err := client.ListItems(context.Background())
+	if err == nil {
+		t.Fatal("ListItems() error = nil, want decode error")
+	}
+	if !strings.Contains(err.Error(), "single JSON object") {
+		t.Fatalf("ListItems() error = %q, want single JSON object message", err)
 	}
 }
 
@@ -484,12 +577,21 @@ func newJSONTLSServer(t *testing.T, handler func(http.ResponseWriter, *http.Requ
 	return server
 }
 
-func decodeRequestJSON(t *testing.T, r *http.Request, target any) {
+func mustDecodeJSON[T any](t *testing.T, r io.Reader) T {
+	t.Helper()
+
+	var decoded T
+	if err := json.NewDecoder(r).Decode(&decoded); err != nil {
+		t.Fatalf("decode JSON: %v", err)
+	}
+
+	return decoded
+}
+
+func decodeRequestJSON[T any](t *testing.T, r *http.Request) T {
 	t.Helper()
 
 	defer r.Body.Close()
 
-	if err := json.NewDecoder(r.Body).Decode(target); err != nil {
-		t.Fatalf("decode request JSON: %v", err)
-	}
+	return mustDecodeJSON[T](t, r.Body)
 }

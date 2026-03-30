@@ -3,6 +3,8 @@ package server
 import (
 	"errors"
 	"time"
+
+	"github.com/avitamin/gopherspass/internal/domain"
 )
 
 var (
@@ -13,11 +15,12 @@ var (
 )
 
 type User struct {
-	ID           string
-	Username     string
-	PasswordHash string
-	PasswordSalt string
-	CreatedAt    time.Time
+	ID                 string
+	Username           string
+	PasswordHash       string
+	PasswordSalt       string
+	EncryptionMetadata domain.EncryptionMetadata
+	CreatedAt          time.Time
 }
 
 type Session struct {

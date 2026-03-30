@@ -1,5 +1,15 @@
 # API Gopherspass v1
 
+## Статус документа
+
+Это человекочитаемый HTTP-контракт для разработчиков и AI-агентов.
+
+Канонический source of truth:
+- JSON shape: `internal/domain`
+- handler behavior и status codes: `internal/server/http.go`, `internal/server/http_test.go`
+
+Если этот документ расходится с кодом и тестами, сначала исправляется документ в той же задаче.
+
 ## Обзор
 
 API v1 предоставляет аутентификацию и хранение зашифрованных пользовательских элементов для CLI-клиента Gopherspass.
@@ -14,7 +24,7 @@ API v1 предоставляет аутентификацию и хранени
 Runtime assumptions:
 - CLI-клиент принимает только `https://` base URL
 - текущий серверный бинарь обслуживает plain HTTP и предполагает TLS-терминацию на внешнем reverse proxy, ingress или локальном HTTPS-обертке
-- `--insecure` в CLI отключает только проверку сертификата и не переводит клиент на `http://`
+- `--insecure` в CLI отключает только проверку сертификата, не переводит клиент на `http://`, и требует явный opt-in `GOPHERSPASS_ALLOW_INSECURE_TLS=1`
 
 Ключевые принципы:
 - сервер аутентифицирует пользователя и проверяет владение данными
@@ -83,7 +93,11 @@ Runtime assumptions:
 
 ```json
 {
-  "user_id": "usr_123"
+  "user_id": "usr_123",
+  "encryption_metadata": {
+    "version": 1,
+    "salt": "base64-encoded-random-salt"
+  }
 }
 ```
 
@@ -93,7 +107,7 @@ Runtime assumptions:
 
 Ошибки:
 - `400 invalid_request`
-- `409 username_taken`
+- `400 invalid_request` при конфликте username, чтобы не раскрывать его существование
 
 ### `POST /auth/login`
 
@@ -113,7 +127,11 @@ Runtime assumptions:
 ```json
 {
   "token": "opaque-session-token",
-  "expires_at": "2026-03-23T12:00:00Z"
+  "expires_at": "2026-03-23T12:00:00Z",
+  "encryption_metadata": {
+    "version": 1,
+    "salt": "base64-encoded-random-salt"
+  }
 }
 ```
 

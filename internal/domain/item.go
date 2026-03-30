@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 const (
 	ItemTypeLoginPassword = "login_password"
@@ -8,6 +11,21 @@ const (
 	ItemTypeBinary        = "binary"
 	ItemTypeCard          = "card"
 )
+
+var supportedItemTypes = []string{
+	ItemTypeLoginPassword,
+	ItemTypeText,
+	ItemTypeBinary,
+	ItemTypeCard,
+}
+
+func ItemTypes() []string {
+	return slices.Clone(supportedItemTypes)
+}
+
+func IsSupportedItemType(itemType string) bool {
+	return slices.Contains(supportedItemTypes, itemType)
+}
 
 type CreateItemRequest struct {
 	Type       string `json:"type"`

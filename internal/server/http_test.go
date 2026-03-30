@@ -5,15 +5,38 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/avitamin/gopherspass/internal/domain"
 )
+
+const authLimiterLeakDetectionKeyCount = 10000
+
+func TestAuthLimiterExpiredUniqueKeysBoundedState(t *testing.T) {
+	t.Parallel()
+
+	limiter := newAuthLimiter()
+	baseTime := time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC)
+
+	for i := 0; i < authLimiterLeakDetectionKeyCount; i++ {
+		key := fmt.Sprintf("%s:192.0.2.%d", domain.LoginEndpoint.Path, i)
+		now := baseTime.Add(time.Duration(i) * (authThrottleWindow + time.Second))
+		if !limiter.allow(key, now) {
+			t.Fatalf("allow(%q) = false, want true", key)
+		}
+	}
+
+	if got := len(limiter.buckets); got > authThrottleLimit {
+		t.Fatalf("authLimiter retained %d buckets after %d expired unique keys, want bounded state <= %d", got, authLimiterLeakDetectionKeyCount, authThrottleLimit)
+	}
+}
 
 func TestNewHandlerSupportsHealthz(t *testing.T) {
 	t.Parallel()
@@ -41,7 +64,7 @@ func TestHandlerHealthz(t *testing.T) {
 	}
 
 	var response domain.HealthResponse
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.HealthResponse](t, recorder)
 
 	if response.Status != "ok" {
 		t.Fatalf("status payload = %q, want ok", response.Status)
@@ -63,6 +86,21 @@ func TestHandlerHealthzRejectsMethodNotAllowed(t *testing.T) {
 	}
 }
 
+func TestHandlerHealthzRejectsHead(t *testing.T) {
+	t.Parallel()
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodHead, "/healthz", nil)
+
+	newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+	assertErrorResponse(t, recorder, http.StatusMethodNotAllowed, domain.ErrorCodeInvalidRequest)
+
+	if got := recorder.Header().Get("Allow"); got != http.MethodGet {
+		t.Fatalf("Allow header = %q, want %q", got, http.MethodGet)
+	}
+}
+
 func TestHandlerReturnsJSONNotFound(t *testing.T) {
 	t.Parallel()
 
@@ -74,6 +112,354 @@ func TestHandlerReturnsJSONNotFound(t *testing.T) {
 	assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
 }
 
+func TestHandlerReturnsJSONNotFoundForTrailingSlash(t *testing.T) {
+	t.Parallel()
+
+	endpoints := []string{
+		"/healthz/",
+		"/api/v1/items/",
+		"/api/v1/items/itm_123/",
+	}
+
+	for _, endpoint := range endpoints {
+		endpoint := endpoint
+		t.Run(endpoint, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, endpoint, nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+		})
+	}
+}
+
+func TestHandlerCanonicalPathGuardPreventsServeMuxPathCleaning(t *testing.T) {
+	t.Parallel()
+
+	rawMuxHandler := &httpHandler{authLimiter: newAuthLimiter()}
+	rawMux := rawMuxHandler.newServeMux()
+	guardedHandler := newHandler(authActions{}, itemActions{})
+
+	paths := []string{
+		"//healthz",
+		"/./healthz",
+		"/api/v1/items/../itm_123",
+	}
+
+	for _, requestPath := range paths {
+		requestPath := requestPath
+		t.Run(requestPath, func(t *testing.T) {
+			t.Parallel()
+
+			rawRecorder := httptest.NewRecorder()
+			rawMux.ServeHTTP(rawRecorder, newRequestWithPath(http.MethodGet, requestPath))
+			if rawRecorder.Code == http.StatusNotFound {
+				t.Fatalf("raw ServeMux status = %d, want behavior different from guarded JSON 404", rawRecorder.Code)
+			}
+
+			guardedRecorder := httptest.NewRecorder()
+			guardedHandler.ServeHTTP(guardedRecorder, newRequestWithPath(http.MethodGet, requestPath))
+			assertErrorResponse(t, guardedRecorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+		})
+	}
+}
+
+func TestHandlerReturnsJSONNotFoundForEscapedSlashInItemID(t *testing.T) {
+	t.Parallel()
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/items/itm%2F123", nil)
+
+	newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+	assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+}
+
+func TestServeMuxDirectlyNormalizesNonCanonicalPaths(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		method     string
+		target     string
+		wantStatus int
+		wantPath   string
+	}{
+		{name: "double slash", method: http.MethodGet, target: "//healthz", wantStatus: http.StatusTemporaryRedirect, wantPath: "/healthz"},
+		{name: "dot segment", method: http.MethodGet, target: "/api/v1/./auth/login", wantStatus: http.StatusTemporaryRedirect, wantPath: "/api/v1/auth/login"},
+		{name: "dot dot segment", method: http.MethodGet, target: "/api/v1/auth/../auth/login", wantStatus: http.StatusTemporaryRedirect, wantPath: "/api/v1/auth/login"},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := &httpHandler{authLimiter: newAuthLimiter()}
+			h.mux = h.newServeMux()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(tc.method, tc.target, nil)
+
+			h.mux.ServeHTTP(recorder, request)
+
+			if recorder.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", recorder.Code, tc.wantStatus)
+			}
+			if got := recorder.Header().Get("Location"); got != tc.wantPath {
+				t.Fatalf("Location = %q, want %q", got, tc.wantPath)
+			}
+		})
+	}
+}
+
+func TestHandlerRejectsNonCanonicalPathsBeforeServeMux(t *testing.T) {
+	t.Parallel()
+
+	cases := []string{
+		"//healthz",
+		"/api/v1/./auth/login",
+		"/api/v1/auth/../auth/login",
+	}
+
+	for _, target := range cases {
+		target := target
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, target, nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+		})
+	}
+}
+
+func TestServeMuxDoesNotNormalizeEncodedDotSegments(t *testing.T) {
+	t.Parallel()
+
+	cases := []string{
+		"/api/v1/%2e/auth/login",
+		"/api/v1/auth/%2e%2e/auth/login",
+	}
+
+	for _, target := range cases {
+		target := target
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+
+			h := &httpHandler{authLimiter: newAuthLimiter()}
+			h.mux = h.newServeMux()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, target, nil)
+
+			h.mux.ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want %d", recorder.Code, http.StatusNotFound)
+			}
+		})
+	}
+}
+
+func TestHandlerRejectsEncodedDotSegmentsBeforeServeMux(t *testing.T) {
+	t.Parallel()
+
+	cases := []string{
+		"/api/v1/%2e/auth/login",
+		"/api/v1/auth/%2e%2e/auth/login",
+	}
+
+	for _, target := range cases {
+		target := target
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, target, nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+		})
+	}
+}
+
+func TestHandlerRejectsNonCanonicalPathsBeforeServeMuxForOtherMethods(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		method string
+		target string
+	}{
+		{name: "post double slash", method: http.MethodPost, target: "//api/v1/auth/login"},
+		{name: "delete dot segment", method: http.MethodDelete, target: "/api/v1/items/./itm_123?version=1"},
+		{name: "options dot dot segment", method: http.MethodOptions, target: "/api/v1/auth/../auth/login"},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(tc.method, tc.target, nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+		})
+	}
+}
+
+func TestServeMuxDirectlyNormalizesMalformedPathsForOtherMethods(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		method     string
+		target     string
+		wantStatus int
+		wantPath   string
+	}{
+		{name: "post double slash", method: http.MethodPost, target: "//api/v1/auth/login", wantStatus: http.StatusTemporaryRedirect, wantPath: "/api/v1/auth/login"},
+		{name: "delete dot segment", method: http.MethodDelete, target: "/api/v1/items/./itm_123?version=1", wantStatus: http.StatusTemporaryRedirect, wantPath: "/api/v1/items/itm_123?version=1"},
+		{name: "options dot dot segment", method: http.MethodOptions, target: "/api/v1/auth/../auth/login", wantStatus: http.StatusTemporaryRedirect, wantPath: "/api/v1/auth/login"},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := &httpHandler{authLimiter: newAuthLimiter()}
+			h.mux = h.newServeMux()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(tc.method, tc.target, nil)
+
+			h.mux.ServeHTTP(recorder, request)
+
+			if recorder.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", recorder.Code, tc.wantStatus)
+			}
+			if got := recorder.Header().Get("Location"); got != tc.wantPath {
+				t.Fatalf("Location = %q, want %q", got, tc.wantPath)
+			}
+		})
+	}
+}
+
+func TestHandlerRejectsMalformedPathsBeforeServeMuxForAnyMethod(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		method string
+		target string
+	}{
+		{method: http.MethodGet, target: "//healthz"},
+		{method: http.MethodPost, target: "//healthz"},
+		{method: http.MethodOptions, target: "//healthz"},
+		{method: http.MethodOptions, target: "/api/v1/auth/../auth/login"},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.method+" "+tc.target, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(tc.method, tc.target, nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+		})
+	}
+}
+
+func TestServeMuxCanonicalizationWouldChangeRoutingContract(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name         string
+		path         string
+		wantLocation string
+	}{
+		{name: "double slash healthz", path: "//healthz", wantLocation: "/healthz"},
+		{name: "dot segment healthz", path: "/./healthz", wantLocation: "/healthz"},
+		{name: "double slash item resource", path: "/api/v1/items//itm_123", wantLocation: "/api/v1/items/itm_123"},
+		{name: "dot segment auth route", path: "/api/v1/items/../auth/login", wantLocation: "/api/v1/auth/login"},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := &httpHandler{authLimiter: newAuthLimiter()}
+			rawMux := h.newServeMux()
+
+			rawRecorder := httptest.NewRecorder()
+			rawRequest := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			rawMux.ServeHTTP(rawRecorder, rawRequest)
+
+			if rawRecorder.Code < 300 || rawRecorder.Code >= 400 {
+				t.Fatalf("raw ServeMux status = %d, want redirect for path %q", rawRecorder.Code, tc.path)
+			}
+			if got := rawRecorder.Header().Get("Location"); got != tc.wantLocation {
+				t.Fatalf("raw ServeMux Location = %q, want %q", got, tc.wantLocation)
+			}
+
+			guardedRecorder := httptest.NewRecorder()
+			guardedRequest := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			newHandler(authActions{}, itemActions{}).ServeHTTP(guardedRecorder, guardedRequest)
+
+			assertErrorResponse(t, guardedRecorder, http.StatusNotFound, domain.ErrorCodeNotFound)
+		})
+	}
+}
+
+func TestHandlerAuthEndpointsRejectMethodNotAllowed(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		allow  string
+	}{
+		{name: "register", method: http.MethodGet, path: domain.RegisterEndpoint.Path, allow: domain.RegisterEndpoint.Method},
+		{name: "login", method: http.MethodGet, path: domain.LoginEndpoint.Path, allow: domain.LoginEndpoint.Method},
+		{name: "logout", method: http.MethodGet, path: domain.LogoutEndpoint.Path, allow: domain.LogoutEndpoint.Method},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(tc.method, tc.path, nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusMethodNotAllowed, domain.ErrorCodeInvalidRequest)
+
+			if got := recorder.Header().Get("Allow"); got != tc.allow {
+				t.Fatalf("Allow header = %q, want %q", got, tc.allow)
+			}
+		})
+	}
+}
+
 func TestHandlerRegister(t *testing.T) {
 	t.Parallel()
 
@@ -83,7 +469,13 @@ func TestHandlerRegister(t *testing.T) {
 		createUser: func(_ context.Context, username, password string) (*User, error) {
 			gotUsername = username
 			gotPassword = password
-			return &User{ID: "usr_123"}, nil
+			return &User{
+				ID: "usr_123",
+				EncryptionMetadata: domain.EncryptionMetadata{
+					Version: domain.EncryptionMetadataVersionV1,
+					Salt:    "MDEyMzQ1Njc4OWFiY2RlZg",
+				},
+			}, nil
 		},
 	}, itemActions{})
 
@@ -101,10 +493,16 @@ func TestHandlerRegister(t *testing.T) {
 	}
 
 	var response domain.RegisterResponse
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.RegisterResponse](t, recorder)
 
 	if response.UserID != "usr_123" {
 		t.Fatalf("user_id = %q, want %q", response.UserID, "usr_123")
+	}
+	if response.EncryptionMetadata != (domain.EncryptionMetadata{
+		Version: domain.EncryptionMetadataVersionV1,
+		Salt:    "MDEyMzQ1Njc4OWFiY2RlZg",
+	}) {
+		t.Fatalf("encryption_metadata = %+v", response.EncryptionMetadata)
 	}
 }
 
@@ -119,7 +517,43 @@ func TestHandlerRegisterRejectsInvalidRequest(t *testing.T) {
 	assertErrorResponse(t, recorder, http.StatusBadRequest, domain.ErrorCodeInvalidRequest)
 }
 
-func TestHandlerRegisterRejectsUsernameTaken(t *testing.T) {
+func TestHandlerRegisterRejectsShortPassword(t *testing.T) {
+	t.Parallel()
+
+	handler := newHandler(authActions{
+		createUser: func(context.Context, string, string) (*User, error) {
+			t.Fatal("createUser should not be called for a short registration password")
+			return nil, nil
+		},
+	}, itemActions{})
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"short"}`))
+
+	handler.ServeHTTP(recorder, request)
+
+	assertErrorResponse(t, recorder, http.StatusBadRequest, domain.ErrorCodeInvalidRequest)
+}
+
+func TestHandlerRegisterRejectsWhitespaceOnlyPassword(t *testing.T) {
+	t.Parallel()
+
+	handler := newHandler(authActions{
+		createUser: func(context.Context, string, string) (*User, error) {
+			t.Fatal("createUser should not be called for a whitespace-only registration password")
+			return nil, nil
+		},
+	}, itemActions{})
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"        "}`))
+
+	handler.ServeHTTP(recorder, request)
+
+	assertErrorResponse(t, recorder, http.StatusBadRequest, domain.ErrorCodeInvalidRequest)
+}
+
+func TestHandlerRegisterRejectsUsernameTakenWithoutRevealingExistence(t *testing.T) {
 	t.Parallel()
 
 	handler := newHandler(authActions{
@@ -129,11 +563,137 @@ func TestHandlerRegisterRejectsUsernameTaken(t *testing.T) {
 	}, itemActions{})
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"secret"}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"correct horse battery staple"}`))
 
 	handler.ServeHTTP(recorder, request)
 
-	assertErrorResponse(t, recorder, http.StatusConflict, domain.ErrorCodeUsernameTaken)
+	assertErrorResponse(t, recorder, http.StatusBadRequest, domain.ErrorCodeInvalidRequest)
+}
+
+func TestHandlerLoginResponsesAreUniformForUnknownAndExistingUsers(t *testing.T) {
+	t.Parallel()
+
+	handler := newHandler(authActions{
+		authenticateUser: func(context.Context, string, string) (*User, error) {
+			return nil, ErrInvalidCredentials
+		},
+	}, itemActions{})
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{name: "unknown user", body: `{"username":"unknown","password":"wrong"}`},
+		{name: "existing user", body: `{"username":"alice","password":"wrong"}`},
+	}
+
+	var firstResponse domain.ErrorResponse
+	for i, tc := range cases {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(tc.body))
+
+		handler.ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusUnauthorized {
+			t.Fatalf("%s status = %d, want %d", tc.name, recorder.Code, http.StatusUnauthorized)
+		}
+
+		var response domain.ErrorResponse
+		response = decodeResponseJSON[domain.ErrorResponse](t, recorder)
+
+		if response.Error != domain.ErrorCodeInvalidCredentials {
+			t.Fatalf("%s error code = %q, want %q", tc.name, response.Error, domain.ErrorCodeInvalidCredentials)
+		}
+		if response.Message == "" {
+			t.Fatalf("%s error message is empty", tc.name)
+		}
+
+		if i == 0 {
+			firstResponse = response
+			continue
+		}
+
+		if response != firstResponse {
+			t.Fatalf("login error response = %+v, want %+v", response, firstResponse)
+		}
+	}
+}
+
+func TestHandlerRegisterThrottlesRepeatedAttempts(t *testing.T) {
+	t.Parallel()
+
+	handler := newHandler(authActions{
+		createUser: func(context.Context, string, string) (*User, error) {
+			return nil, ErrUsernameTaken
+		},
+	}, itemActions{})
+
+	for i := 0; i < authThrottleLimit; i++ {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"correct horse battery staple"}`))
+
+		handler.ServeHTTP(recorder, request)
+
+		assertErrorResponse(t, recorder, http.StatusBadRequest, domain.ErrorCodeInvalidRequest)
+	}
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"correct horse battery staple"}`))
+
+	handler.ServeHTTP(recorder, request)
+
+	assertErrorResponse(t, recorder, http.StatusTooManyRequests, domain.ErrorCodeInvalidRequest)
+}
+
+func TestHandlerLoginThrottlesRepeatedAttempts(t *testing.T) {
+	t.Parallel()
+
+	handler := newHandler(authActions{
+		authenticateUser: func(context.Context, string, string) (*User, error) {
+			return nil, ErrInvalidCredentials
+		},
+	}, itemActions{})
+
+	for i := 0; i < authThrottleLimit; i++ {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"username":"alice","password":"wrong"}`))
+
+		handler.ServeHTTP(recorder, request)
+
+		assertErrorResponse(t, recorder, http.StatusUnauthorized, domain.ErrorCodeInvalidCredentials)
+	}
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"username":"alice","password":"wrong"}`))
+
+	handler.ServeHTTP(recorder, request)
+
+	assertErrorResponse(t, recorder, http.StatusTooManyRequests, domain.ErrorCodeInvalidRequest)
+}
+
+// This benchmark is an intentional leak detector for the current authLimiter implementation.
+// It advances time past the throttle window on every unique key, so expired buckets should not
+// accumulate without bound in a bounded-state implementation.
+func BenchmarkAuthLimiterExpiredUniqueKeysBoundedState(b *testing.B) {
+	limiter := newAuthLimiter()
+	baseTime := time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+
+	for i := 0; i < authLimiterLeakDetectionKeyCount; i++ {
+		key := fmt.Sprintf("%s:192.0.2.%d", domain.LoginEndpoint.Path, i)
+		now := baseTime.Add(time.Duration(i) * (authThrottleWindow + time.Second))
+		if !limiter.allow(key, now) {
+			b.Fatalf("allow(%q) = false, want true", key)
+		}
+	}
+
+	b.StopTimer()
+
+	if got := len(limiter.buckets); got > authThrottleLimit {
+		b.Fatalf("authLimiter retained %d buckets after %d expired unique keys, want bounded state <= %d", got, authLimiterLeakDetectionKeyCount, authThrottleLimit)
+	}
 }
 
 func TestHandlerLogin(t *testing.T) {
@@ -146,7 +706,13 @@ func TestHandlerLogin(t *testing.T) {
 				t.Fatalf("AuthenticateUser() args = (%q, %q)", username, password)
 			}
 
-			return &User{ID: "usr_123"}, nil
+			return &User{
+				ID: "usr_123",
+				EncryptionMetadata: domain.EncryptionMetadata{
+					Version: domain.EncryptionMetadataVersionV1,
+					Salt:    "MDEyMzQ1Njc4OWFiY2RlZg",
+				},
+			}, nil
 		},
 		createSession: func(_ context.Context, userID string) (*Session, error) {
 			if userID != "usr_123" {
@@ -170,7 +736,7 @@ func TestHandlerLogin(t *testing.T) {
 	}
 
 	var response domain.LoginResponse
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.LoginResponse](t, recorder)
 
 	if response.Token != "opaque-session-token" {
 		t.Fatalf("token = %q, want %q", response.Token, "opaque-session-token")
@@ -178,6 +744,12 @@ func TestHandlerLogin(t *testing.T) {
 
 	if !response.ExpiresAt.Equal(expiresAt) {
 		t.Fatalf("expires_at = %v, want %v", response.ExpiresAt, expiresAt)
+	}
+	if response.EncryptionMetadata != (domain.EncryptionMetadata{
+		Version: domain.EncryptionMetadataVersionV1,
+		Salt:    "MDEyMzQ1Njc4OWFiY2RlZg",
+	}) {
+		t.Fatalf("encryption_metadata = %+v", response.EncryptionMetadata)
 	}
 }
 
@@ -214,7 +786,13 @@ func TestHandlerLoginHandlesSessionCreationFailure(t *testing.T) {
 
 	handler := newHandler(authActions{
 		authenticateUser: func(context.Context, string, string) (*User, error) {
-			return &User{ID: "usr_123"}, nil
+			return &User{
+				ID: "usr_123",
+				EncryptionMetadata: domain.EncryptionMetadata{
+					Version: domain.EncryptionMetadataVersionV1,
+					Salt:    "MDEyMzQ1Njc4OWFiY2RlZg",
+				},
+			}, nil
 		},
 		createSession: func(context.Context, string) (*Session, error) {
 			return nil, errors.New("boom")
@@ -326,7 +904,7 @@ func TestHandlerUsesJSONErrorsForInternalFailures(t *testing.T) {
 	}, itemActions{})
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"secret"}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alice","password":"correct horse battery staple"}`))
 
 	handler.ServeHTTP(recorder, request)
 
@@ -376,7 +954,7 @@ func TestHandlerCreateItemAuthorized(t *testing.T) {
 	}
 
 	var response domain.CreateItemResponse
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.CreateItemResponse](t, recorder)
 
 	if response.ID != "itm_123" {
 		t.Fatalf("id = %q, want %q", response.ID, "itm_123")
@@ -429,7 +1007,7 @@ func TestHandlerListItemsAuthorizedSafeSummary(t *testing.T) {
 	}
 
 	var response domain.ListItemsResponse
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.ListItemsResponse](t, recorder)
 
 	if len(response.Items) != 1 {
 		t.Fatalf("items len = %d, want %d", len(response.Items), 1)
@@ -481,7 +1059,7 @@ func TestHandlerGetItemAuthorized(t *testing.T) {
 	}
 
 	var response domain.ItemEnvelope
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.ItemEnvelope](t, recorder)
 
 	if response.ID != "itm_123" || response.Type != domain.ItemTypeCard || response.Ciphertext != "ciphertext-1" || response.Nonce != "nonce-1" || response.Version != 3 {
 		t.Fatalf("response = %+v", response)
@@ -529,7 +1107,7 @@ func TestHandlerUpdateItemAuthorized(t *testing.T) {
 	}
 
 	var response domain.UpdateItemResponse
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.UpdateItemResponse](t, recorder)
 
 	if response.ID != "itm_123" || response.Version != 4 {
 		t.Fatalf("response = %+v", response)
@@ -640,6 +1218,50 @@ func TestHandlerItemsRejectUnauthorized(t *testing.T) {
 	}
 }
 
+func TestHandlerItemsCollectionRejectsMethodNotAllowed(t *testing.T) {
+	t.Parallel()
+
+	for _, method := range []string{http.MethodHead, http.MethodPatch} {
+		method := method
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(method, "/api/v1/items", nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusMethodNotAllowed, domain.ErrorCodeInvalidRequest)
+
+			if got := recorder.Header().Get("Allow"); got != domain.ItemsCollectionAllowHeader() {
+				t.Fatalf("Allow header = %q, want %q", got, domain.ItemsCollectionAllowHeader())
+			}
+		})
+	}
+}
+
+func TestHandlerItemResourceRejectsMethodNotAllowed(t *testing.T) {
+	t.Parallel()
+
+	for _, method := range []string{http.MethodHead, http.MethodPost, http.MethodPatch} {
+		method := method
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(method, "/api/v1/items/itm_123", nil)
+
+			newHandler(authActions{}, itemActions{}).ServeHTTP(recorder, request)
+
+			assertErrorResponse(t, recorder, http.StatusMethodNotAllowed, domain.ErrorCodeInvalidRequest)
+
+			if got := recorder.Header().Get("Allow"); got != domain.ItemResourceAllowHeader() {
+				t.Fatalf("Allow header = %q, want %q", got, domain.ItemResourceAllowHeader())
+			}
+		})
+	}
+}
+
 func TestHandlerItemVersionConflict(t *testing.T) {
 	t.Parallel()
 
@@ -700,6 +1322,13 @@ func TestHandlerItemVersionConflict(t *testing.T) {
 	}
 }
 
+func newRequestWithPath(method, requestPath string) *http.Request {
+	req := httptest.NewRequest(method, "http://example.com/", nil)
+	req.URL = &url.URL{Path: requestPath, RawPath: requestPath}
+	req.RequestURI = requestPath
+	return req
+}
+
 func TestIntegrationNewHandlerAuthFlow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -724,9 +1353,12 @@ func TestIntegrationNewHandlerAuthFlow(t *testing.T) {
 	}
 
 	var registerResponse domain.RegisterResponse
-	decodeHTTPResponseJSON(t, registerRecorder, &registerResponse)
+	registerResponse = decodeHTTPResponseJSON[domain.RegisterResponse](t, registerRecorder)
 	if !strings.HasPrefix(registerResponse.UserID, "usr_") {
 		t.Fatalf("register user_id = %q, want prefix usr_", registerResponse.UserID)
+	}
+	if registerResponse.EncryptionMetadata.Version != domain.EncryptionMetadataVersionV1 || registerResponse.EncryptionMetadata.Salt == "" {
+		t.Fatalf("register encryption metadata = %+v", registerResponse.EncryptionMetadata)
 	}
 
 	loginRecorder := postRequest(t, httpServer.URL+"/api/v1/auth/login", domain.LoginRequest{
@@ -738,9 +1370,12 @@ func TestIntegrationNewHandlerAuthFlow(t *testing.T) {
 	}
 
 	var loginResponse domain.LoginResponse
-	decodeHTTPResponseJSON(t, loginRecorder, &loginResponse)
+	loginResponse = decodeHTTPResponseJSON[domain.LoginResponse](t, loginRecorder)
 	if loginResponse.Token == "" {
 		t.Fatal("login token is empty")
+	}
+	if loginResponse.EncryptionMetadata != registerResponse.EncryptionMetadata {
+		t.Fatalf("login encryption metadata = %+v, want %+v", loginResponse.EncryptionMetadata, registerResponse.EncryptionMetadata)
 	}
 
 	logoutRecorder := postRequest(t, httpServer.URL+"/api/v1/auth/logout", nil, loginResponse.Token)
@@ -779,7 +1414,7 @@ func TestIntegrationNewHandlerItemFlow(t *testing.T) {
 	}
 
 	var loginResponse domain.LoginResponse
-	decodeHTTPResponseJSON(t, loginRecorder, &loginResponse)
+	loginResponse = decodeHTTPResponseJSON[domain.LoginResponse](t, loginRecorder)
 	if loginResponse.Token == "" {
 		t.Fatal("login token is empty")
 	}
@@ -794,7 +1429,7 @@ func TestIntegrationNewHandlerItemFlow(t *testing.T) {
 	}
 
 	var createdItem domain.CreateItemResponse
-	decodeHTTPResponseJSON(t, createResponse, &createdItem)
+	createdItem = decodeHTTPResponseJSON[domain.CreateItemResponse](t, createResponse)
 	if createdItem.ID == "" {
 		t.Fatal("created item id is empty")
 	}
@@ -808,7 +1443,7 @@ func TestIntegrationNewHandlerItemFlow(t *testing.T) {
 	}
 
 	var listedItems domain.ListItemsResponse
-	decodeHTTPResponseJSON(t, listResponse, &listedItems)
+	listedItems = decodeHTTPResponseJSON[domain.ListItemsResponse](t, listResponse)
 	if len(listedItems.Items) != 1 {
 		t.Fatalf("list items len = %d, want %d", len(listedItems.Items), 1)
 	}
@@ -822,7 +1457,7 @@ func TestIntegrationNewHandlerItemFlow(t *testing.T) {
 	}
 
 	var envelope domain.ItemEnvelope
-	decodeHTTPResponseJSON(t, getResponse, &envelope)
+	envelope = decodeHTTPResponseJSON[domain.ItemEnvelope](t, getResponse)
 	if envelope.ID != createdItem.ID || envelope.Type != domain.ItemTypeText || envelope.Ciphertext != "ciphertext-1" || envelope.Nonce != "nonce-1" || envelope.Version != 1 {
 		t.Fatalf("get item response = %+v", envelope)
 	}
@@ -838,7 +1473,7 @@ func TestIntegrationNewHandlerItemFlow(t *testing.T) {
 	}
 
 	var updatedItem domain.UpdateItemResponse
-	decodeHTTPResponseJSON(t, updateResponse, &updatedItem)
+	updatedItem = decodeHTTPResponseJSON[domain.UpdateItemResponse](t, updateResponse)
 	if updatedItem.ID != createdItem.ID || updatedItem.Version != createdItem.Version+1 {
 		t.Fatalf("update item response = %+v", updatedItem)
 	}
@@ -881,7 +1516,7 @@ func assertIntegrationHealthz(t *testing.T, baseURL string) {
 	}
 
 	var payload domain.HealthResponse
-	decodeHTTPResponseJSON(t, response, &payload)
+	payload = decodeHTTPResponseJSON[domain.HealthResponse](t, response)
 
 	if payload.Status != "ok" {
 		t.Fatalf("healthz payload = %q, want ok", payload.Status)
@@ -935,7 +1570,7 @@ func assertHTTPErrorResponse(t *testing.T, response *http.Response, wantStatus i
 	}
 
 	var payload domain.ErrorResponse
-	decodeHTTPResponseJSON(t, response, &payload)
+	payload = decodeHTTPResponseJSON[domain.ErrorResponse](t, response)
 
 	if payload.Error != wantCode {
 		t.Fatalf("error code = %q, want %q", payload.Error, wantCode)
@@ -973,7 +1608,18 @@ func failingItemActions(t *testing.T) itemActions {
 	}
 }
 
-func decodeHTTPResponseJSON(t *testing.T, response *http.Response, dst any) {
+func mustDecodeJSON[T any](t *testing.T, r io.Reader) T {
+	t.Helper()
+
+	var decoded T
+	if err := json.NewDecoder(r).Decode(&decoded); err != nil {
+		t.Fatalf("json.Decode() error = %v", err)
+	}
+
+	return decoded
+}
+
+func decodeHTTPResponseJSON[T any](t *testing.T, response *http.Response) T {
 	t.Helper()
 
 	if got := response.Header.Get("Content-Type"); got != "application/json" {
@@ -981,21 +1627,22 @@ func decodeHTTPResponseJSON(t *testing.T, response *http.Response, dst any) {
 	}
 
 	defer response.Body.Close()
-	if err := json.NewDecoder(response.Body).Decode(dst); err != nil {
-		t.Fatalf("json.Decode() error = %v", err)
-	}
+	return mustDecodeJSON[T](t, response.Body)
 }
 
-func decodeResponseJSON(t *testing.T, recorder *httptest.ResponseRecorder, dst any) {
+func decodeResponseJSON[T any](t *testing.T, recorder *httptest.ResponseRecorder) T {
 	t.Helper()
 
 	if got := recorder.Header().Get("Content-Type"); got != "application/json" {
 		t.Fatalf("Content-Type = %q, want %q", got, "application/json")
 	}
 
-	if err := json.Unmarshal(recorder.Body.Bytes(), dst); err != nil {
+	var decoded T
+	if err := json.Unmarshal(recorder.Body.Bytes(), &decoded); err != nil {
 		t.Fatalf("json.Unmarshal() error = %v", err)
 	}
+
+	return decoded
 }
 
 func assertErrorResponse(t *testing.T, recorder *httptest.ResponseRecorder, wantStatus int, wantCode string) {
@@ -1006,7 +1653,7 @@ func assertErrorResponse(t *testing.T, recorder *httptest.ResponseRecorder, want
 	}
 
 	var response domain.ErrorResponse
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.ErrorResponse](t, recorder)
 
 	if response.Error != wantCode {
 		t.Fatalf("error code = %q, want %q", response.Error, wantCode)

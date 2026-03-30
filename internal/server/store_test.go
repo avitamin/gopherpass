@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	appcrypto "github.com/avitamin/gopherspass/internal/crypto"
 	"github.com/avitamin/gopherspass/internal/domain"
 )
 
@@ -35,9 +36,83 @@ func TestIntegrationApplyMigrations(t *testing.T) {
 	assertIndexedColumns(t, ctx, db, "users", "(username)")
 	assertIndexedColumns(t, ctx, db, "sessions", "(token)")
 	assertIndexedColumns(t, ctx, db, "items", "(user_id, id)")
+	assertColumnExists(t, ctx, db, "users", "encryption_salt")
+	assertColumnNotNullable(t, ctx, db, "users", "encryption_salt")
 
 	if err := ApplyMigrations(ctx, db); err != nil {
 		t.Fatalf("ApplyMigrations() second run error = %v", err)
+	}
+}
+
+func TestIntegrationApplyMigrationsBackfillsLegacyUsersEncryptionSalt(t *testing.T) {
+	t.Parallel()
+
+	db := openIntegrationDB(t)
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	resetLegacyUsersSchema(t, ctx, db)
+
+	legacyPassword := "legacy correct horse battery staple"
+	legacyHash, legacySalt, err := appcrypto.HashPassword(legacyPassword)
+	if err != nil {
+		t.Fatalf("HashPassword() error = %v", err)
+	}
+
+	_, err = db.ExecContext(
+		ctx,
+		`INSERT INTO users (id, username, password_hash, password_salt, created_at)
+		 VALUES ($1, $2, $3, $4, $5)`,
+		"usr_legacy",
+		"legacy-alice",
+		[]byte(legacyHash),
+		[]byte(legacySalt),
+		time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC),
+	)
+	if err != nil {
+		t.Fatalf("insert legacy user error = %v", err)
+	}
+
+	if err := ApplyMigrations(ctx, db); err != nil {
+		t.Fatalf("ApplyMigrations() upgrade path error = %v", err)
+	}
+
+	assertColumnExists(t, ctx, db, "users", "encryption_salt")
+	assertColumnNotNullable(t, ctx, db, "users", "encryption_salt")
+
+	var backfilledSalt []byte
+	if err := db.QueryRowContext(
+		ctx,
+		`SELECT encryption_salt FROM users WHERE username = $1`,
+		"legacy-alice",
+	).Scan(&backfilledSalt); err != nil {
+		t.Fatalf("query backfilled encryption salt error = %v", err)
+	}
+	if len(backfilledSalt) == 0 || strings.TrimSpace(string(backfilledSalt)) == "" {
+		t.Fatal("backfilled encryption_salt is empty, want random per-user metadata")
+	}
+
+	store := newStore(db)
+
+	authenticatedUser, err := store.AuthenticateUser(ctx, "legacy-alice", legacyPassword)
+	if err != nil {
+		t.Fatalf("AuthenticateUser() legacy user error = %v", err)
+	}
+	if authenticatedUser.EncryptionMetadata.Salt != string(backfilledSalt) {
+		t.Fatalf("AuthenticateUser() encryption metadata = %+v, want backfilled salt %q", authenticatedUser.EncryptionMetadata, string(backfilledSalt))
+	}
+
+	createdUser, err := store.CreateUser(ctx, "post-upgrade-user", "another secure password")
+	if err != nil {
+		t.Fatalf("CreateUser() post-upgrade user error = %v", err)
+	}
+	if strings.TrimSpace(createdUser.EncryptionMetadata.Salt) == "" {
+		t.Fatal("CreateUser() encryption metadata salt is empty after upgrade")
+	}
+	if createdUser.EncryptionMetadata.Salt == string(backfilledSalt) {
+		t.Fatal("CreateUser() encryption metadata salt unexpectedly matches backfilled legacy salt")
 	}
 }
 
@@ -60,6 +135,9 @@ func TestIntegrationAuthRegisterLogin(t *testing.T) {
 	if !strings.HasPrefix(user.ID, "usr_") {
 		t.Fatalf("CreateUser() user ID = %q, want prefix usr_", user.ID)
 	}
+	if user.EncryptionMetadata.Version != domain.EncryptionMetadataVersionV1 || user.EncryptionMetadata.Salt == "" {
+		t.Fatalf("CreateUser() encryption metadata = %+v, want supported metadata", user.EncryptionMetadata)
+	}
 
 	authenticatedUser, err := store.AuthenticateUser(ctx, "alice", "correct horse battery staple")
 	if err != nil {
@@ -68,6 +146,9 @@ func TestIntegrationAuthRegisterLogin(t *testing.T) {
 
 	if authenticatedUser.ID != user.ID {
 		t.Fatalf("AuthenticateUser() user ID = %q, want %q", authenticatedUser.ID, user.ID)
+	}
+	if authenticatedUser.EncryptionMetadata != user.EncryptionMetadata {
+		t.Fatalf("AuthenticateUser() encryption metadata = %+v, want %+v", authenticatedUser.EncryptionMetadata, user.EncryptionMetadata)
 	}
 
 	session, err := store.CreateSession(ctx, authenticatedUser.ID)
@@ -90,6 +171,229 @@ func TestIntegrationAuthRegisterLogin(t *testing.T) {
 
 	if storedSession.UserID != authenticatedUser.ID {
 		t.Fatalf("GetSession() user ID = %q, want %q", storedSession.UserID, authenticatedUser.ID)
+	}
+}
+
+func TestIntegrationSessionTokensPersistAsDigests(t *testing.T) {
+	t.Parallel()
+
+	db := openIntegrationDB(t)
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	resetIntegrationSchema(t, ctx, db)
+
+	store := newStore(db)
+
+	user, err := store.CreateUser(ctx, "alice", "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("CreateUser() error = %v", err)
+	}
+
+	session, err := store.CreateSession(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("CreateSession() error = %v", err)
+	}
+
+	sessionDigest := sessionTokenDigest(session.Token)
+
+	var rawExists bool
+	if err := db.QueryRowContext(
+		ctx,
+		`SELECT EXISTS (SELECT 1 FROM sessions WHERE token = $1)`,
+		session.Token,
+	).Scan(&rawExists); err != nil {
+		t.Fatalf("query raw session token existence error = %v", err)
+	}
+	if rawExists {
+		t.Fatal("raw session token is stored in the database, want digest-only persistence")
+	}
+
+	var storedDigest string
+	if err := db.QueryRowContext(
+		ctx,
+		`SELECT token FROM sessions WHERE token = $1`,
+		sessionDigest,
+	).Scan(&storedDigest); err != nil {
+		t.Fatalf("query stored session digest error = %v", err)
+	}
+	if storedDigest != sessionDigest {
+		t.Fatalf("stored session token = %q, want digest %q", storedDigest, sessionDigest)
+	}
+
+	fetchedSession, err := store.GetSession(ctx, session.Token)
+	if err != nil {
+		t.Fatalf("GetSession() error = %v", err)
+	}
+	if fetchedSession.Token != session.Token {
+		t.Fatalf("GetSession() token = %q, want %q", fetchedSession.Token, session.Token)
+	}
+	if fetchedSession.UserID != user.ID {
+		t.Fatalf("GetSession() user ID = %q, want %q", fetchedSession.UserID, user.ID)
+	}
+
+	if err := store.DeleteSession(ctx, session.Token); err != nil {
+		t.Fatalf("DeleteSession() error = %v", err)
+	}
+
+	var digestExists bool
+	if err := db.QueryRowContext(
+		ctx,
+		`SELECT EXISTS (SELECT 1 FROM sessions WHERE token = $1)`,
+		sessionDigest,
+	).Scan(&digestExists); err != nil {
+		t.Fatalf("query digest session token existence error = %v", err)
+	}
+	if digestExists {
+		t.Fatal("digest session token still exists after delete, want it removed")
+	}
+}
+
+func TestIntegrationApplyMigrationsBackfillsLegacySessionTokens(t *testing.T) {
+	t.Parallel()
+
+	db := openIntegrationDB(t)
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	resetLegacyAuthSchema(t, ctx, db)
+
+	legacyPassword := "legacy correct horse battery staple"
+	legacyHash, legacySalt, err := appcrypto.HashPassword(legacyPassword)
+	if err != nil {
+		t.Fatalf("HashPassword() error = %v", err)
+	}
+
+	_, err = db.ExecContext(
+		ctx,
+		`INSERT INTO users (id, username, password_hash, password_salt, created_at)
+		 VALUES ($1, $2, $3, $4, $5)`,
+		"usr_legacy",
+		"legacy-alice",
+		[]byte(legacyHash),
+		[]byte(legacySalt),
+		time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC),
+	)
+	if err != nil {
+		t.Fatalf("insert legacy user error = %v", err)
+	}
+
+	legacyToken := "legacy-session-token-value"
+	now := time.Now().UTC()
+	_, err = db.ExecContext(
+		ctx,
+		`INSERT INTO sessions (token, user_id, created_at, expires_at)
+		 VALUES ($1, $2, $3, $4)`,
+		legacyToken,
+		"usr_legacy",
+		now.Add(-1*time.Hour),
+		now.Add(24*time.Hour),
+	)
+	if err != nil {
+		t.Fatalf("insert legacy session error = %v", err)
+	}
+
+	if err := ApplyMigrations(ctx, db); err != nil {
+		t.Fatalf("ApplyMigrations() upgrade path error = %v", err)
+	}
+
+	legacyDigest := sessionTokenDigest(legacyToken)
+	var storedToken string
+	if err := db.QueryRowContext(
+		ctx,
+		`SELECT token FROM sessions WHERE user_id = $1`,
+		"usr_legacy",
+	).Scan(&storedToken); err != nil {
+		t.Fatalf("query migrated session token error = %v", err)
+	}
+	if storedToken != legacyDigest {
+		t.Fatalf("migrated session token = %q, want digest %q", storedToken, legacyDigest)
+	}
+
+	var rawExists bool
+	if err := db.QueryRowContext(
+		ctx,
+		`SELECT EXISTS (SELECT 1 FROM sessions WHERE token = $1)`,
+		legacyToken,
+	).Scan(&rawExists); err != nil {
+		t.Fatalf("query raw session token existence error = %v", err)
+	}
+	if rawExists {
+		t.Fatal("raw session token is still stored in the database, want digest-only persistence")
+	}
+
+	store := newStore(db)
+	fetchedSession, err := store.GetSession(ctx, legacyToken)
+	if err != nil {
+		t.Fatalf("GetSession() error = %v", err)
+	}
+	if fetchedSession.Token != legacyToken {
+		t.Fatalf("GetSession() token = %q, want %q", fetchedSession.Token, legacyToken)
+	}
+	if err := store.DeleteSession(ctx, legacyToken); err != nil {
+		t.Fatalf("DeleteSession() error = %v", err)
+	}
+
+	if err := db.QueryRowContext(
+		ctx,
+		`SELECT EXISTS (SELECT 1 FROM sessions WHERE token = $1)`,
+		legacyDigest,
+	).Scan(&rawExists); err != nil {
+		t.Fatalf("query digest session token existence error = %v", err)
+	}
+	if rawExists {
+		t.Fatal("migrated digest session token still exists after delete, want it removed")
+	}
+}
+
+func TestIntegrationAuthGeneratesDistinctEncryptionKeys(t *testing.T) {
+	db := openIntegrationDB(t)
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	resetIntegrationSchema(t, ctx, db)
+
+	store := newStore(db)
+
+	firstUser, err := store.CreateUser(ctx, "alice", "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("CreateUser() first user error = %v", err)
+	}
+
+	secondUser, err := store.CreateUser(ctx, "bob", "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("CreateUser() second user error = %v", err)
+	}
+
+	if firstUser.EncryptionMetadata.Salt == secondUser.EncryptionMetadata.Salt {
+		t.Fatalf("encryption salts = (%q, %q), want distinct values", firstUser.EncryptionMetadata.Salt, secondUser.EncryptionMetadata.Salt)
+	}
+
+	firstKey, err := appcrypto.DeriveKey("correct horse battery staple", firstUser.EncryptionMetadata.Salt)
+	if err != nil {
+		t.Fatalf("DeriveKey() first user error = %v", err)
+	}
+	secondKey, err := appcrypto.DeriveKey("correct horse battery staple", secondUser.EncryptionMetadata.Salt)
+	if err != nil {
+		t.Fatalf("DeriveKey() second user error = %v", err)
+	}
+
+	if string(firstKey) == string(secondKey) {
+		t.Fatal("derived keys are equal for distinct user salts, want different keys")
+	}
+
+	reloadedFirstUser, err := store.AuthenticateUser(ctx, "alice", "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("AuthenticateUser() first user error = %v", err)
+	}
+	if reloadedFirstUser.EncryptionMetadata != firstUser.EncryptionMetadata {
+		t.Fatalf("AuthenticateUser() first user metadata = %+v, want %+v", reloadedFirstUser.EncryptionMetadata, firstUser.EncryptionMetadata)
 	}
 }
 
@@ -562,11 +866,68 @@ func TestOpenStoreRejectsEmptyDSN(t *testing.T) {
 	}
 }
 
-func resetIntegrationSchema(t *testing.T, ctx context.Context, db *sql.DB) {
+func resetIntegrationSchema(t testing.TB, ctx context.Context, db *sql.DB) {
 	t.Helper()
 
 	if err := ApplyMigrations(ctx, db); err != nil {
 		t.Fatalf("ApplyMigrations() error = %v", err)
+	}
+}
+
+func resetLegacyUsersSchema(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+
+	if _, err := db.ExecContext(ctx, `DROP SCHEMA public CASCADE`); err != nil {
+		t.Fatalf("drop schema error = %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `CREATE SCHEMA public`); err != nil {
+		t.Fatalf("create schema error = %v", err)
+	}
+	if _, err := db.ExecContext(
+		ctx,
+		`CREATE TABLE users (
+			id TEXT PRIMARY KEY,
+			username TEXT NOT NULL UNIQUE,
+			password_hash BYTEA NOT NULL,
+			password_salt BYTEA NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
+	); err != nil {
+		t.Fatalf("create legacy users table error = %v", err)
+	}
+}
+
+func resetLegacyAuthSchema(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+
+	if _, err := db.ExecContext(ctx, `DROP SCHEMA public CASCADE`); err != nil {
+		t.Fatalf("drop schema error = %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `CREATE SCHEMA public`); err != nil {
+		t.Fatalf("create schema error = %v", err)
+	}
+	if _, err := db.ExecContext(
+		ctx,
+		`CREATE TABLE users (
+			id TEXT PRIMARY KEY,
+			username TEXT NOT NULL UNIQUE,
+			password_hash BYTEA NOT NULL,
+			password_salt BYTEA NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
+	); err != nil {
+		t.Fatalf("create legacy users table error = %v", err)
+	}
+	if _, err := db.ExecContext(
+		ctx,
+		`CREATE TABLE sessions (
+			token TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			expires_at TIMESTAMPTZ NOT NULL
+		)`,
+	); err != nil {
+		t.Fatalf("create legacy sessions table error = %v", err)
 	}
 }
 
@@ -608,6 +969,52 @@ func assertIndexedColumns(t *testing.T, ctx context.Context, db *sql.DB, table, 
 
 	if !exists {
 		t.Fatalf("index for table %q columns %q does not exist", table, columns)
+	}
+}
+
+func assertColumnExists(t *testing.T, ctx context.Context, db *sql.DB, table, column string) {
+	t.Helper()
+
+	var exists bool
+	if err := db.QueryRowContext(
+		ctx,
+		`SELECT EXISTS (
+			SELECT 1
+			FROM information_schema.columns
+			WHERE table_schema = 'public'
+				AND table_name = $1
+				AND column_name = $2
+		)`,
+		table,
+		column,
+	).Scan(&exists); err != nil {
+		t.Fatalf("query column %q existence error = %v", column, err)
+	}
+
+	if !exists {
+		t.Fatalf("column %q does not exist on table %q", column, table)
+	}
+}
+
+func assertColumnNotNullable(t *testing.T, ctx context.Context, db *sql.DB, table, column string) {
+	t.Helper()
+
+	var isNullable string
+	if err := db.QueryRowContext(
+		ctx,
+		`SELECT is_nullable
+		 FROM information_schema.columns
+		 WHERE table_schema = 'public'
+		   AND table_name = $1
+		   AND column_name = $2`,
+		table,
+		column,
+	).Scan(&isNullable); err != nil {
+		t.Fatalf("query column %q nullability error = %v", column, err)
+	}
+
+	if isNullable != "NO" {
+		t.Fatalf("column %q on table %q is nullable, want NOT NULL", column, table)
 	}
 }
 

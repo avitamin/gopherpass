@@ -10,12 +10,7 @@ import (
 func TestItemTypesMatchAPIContract(t *testing.T) {
 	t.Parallel()
 
-	got := []string{
-		ItemTypeLoginPassword,
-		ItemTypeText,
-		ItemTypeBinary,
-		ItemTypeCard,
-	}
+	got := ItemTypes()
 
 	want := []string{
 		"login_password",
@@ -28,6 +23,20 @@ func TestItemTypesMatchAPIContract(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("item type %d = %q, want %q", i, got[i], want[i])
 		}
+	}
+}
+
+func TestIsSupportedItemType(t *testing.T) {
+	t.Parallel()
+
+	for _, itemType := range ItemTypes() {
+		if !IsSupportedItemType(itemType) {
+			t.Fatalf("IsSupportedItemType(%q) = false, want true", itemType)
+		}
+	}
+
+	if IsSupportedItemType("unknown") {
+		t.Fatal(`IsSupportedItemType("unknown") = true, want false`)
 	}
 }
 
@@ -70,12 +79,36 @@ func TestLoginResponseJSONShape(t *testing.T) {
 	payload, err := json.Marshal(LoginResponse{
 		Token:     "opaque-session-token",
 		ExpiresAt: expiresAt,
+		EncryptionMetadata: EncryptionMetadata{
+			Version: EncryptionMetadataVersionV1,
+			Salt:    "MDEyMzQ1Njc4OWFiY2RlZg",
+		},
 	})
 	if err != nil {
 		t.Fatalf("marshal login response: %v", err)
 	}
 
-	want := `{"token":"opaque-session-token","expires_at":"2026-03-23T12:00:00Z"}`
+	want := `{"token":"opaque-session-token","expires_at":"2026-03-23T12:00:00Z","encryption_metadata":{"version":1,"salt":"MDEyMzQ1Njc4OWFiY2RlZg"}}`
+	if string(payload) != want {
+		t.Fatalf("json = %s, want %s", payload, want)
+	}
+}
+
+func TestRegisterResponseJSONShape(t *testing.T) {
+	t.Parallel()
+
+	payload, err := json.Marshal(RegisterResponse{
+		UserID: "usr_123",
+		EncryptionMetadata: EncryptionMetadata{
+			Version: EncryptionMetadataVersionV1,
+			Salt:    "MDEyMzQ1Njc4OWFiY2RlZg",
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal register response: %v", err)
+	}
+
+	want := `{"user_id":"usr_123","encryption_metadata":{"version":1,"salt":"MDEyMzQ1Njc4OWFiY2RlZg"}}`
 	if string(payload) != want {
 		t.Fatalf("json = %s, want %s", payload, want)
 	}

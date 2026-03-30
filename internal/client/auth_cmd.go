@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	sharedconfig "github.com/avitamin/gopherspass/internal/config"
 	"github.com/avitamin/gopherspass/internal/domain"
 )
 
@@ -31,30 +32,25 @@ var errTerminalNotSupported = errors.New("terminal input is not supported")
 var errSecurePasswordInputUnavailable = errors.New("secure password input is unavailable")
 
 type CommandRunnerConfig struct {
-	Stdin          io.Reader
-	Stdout         io.Writer
-	Stderr         io.Writer
-	Version        string
-	BuildDate      string
-	SessionStore   *SessionStore
-	PasswordReader func(string) (string, error)
+	Stdin            io.Reader
+	Stdout           io.Writer
+	Stderr           io.Writer
+	Version          string
+	BuildDate        string
+	SessionStore     *SessionStore
+	PasswordReader   func(string) (string, error)
+	AllowInsecureTLS bool
 }
 
 type CommandRunner struct {
-	stdin          io.Reader
-	stdout         io.Writer
-	stderr         io.Writer
-	version        string
-	buildDate      string
-	sessionStore   *SessionStore
-	passwordReader func(string) (string, error)
-}
-
-type commonFlags struct {
-	server   string
-	timeout  time.Duration
-	output   string
-	insecure bool
+	stdin            io.Reader
+	stdout           io.Writer
+	stderr           io.Writer
+	version          string
+	buildDate        string
+	sessionStore     *SessionStore
+	passwordReader   func(string) (string, error)
+	allowInsecureTLS bool
 }
 
 type versionOutput struct {
@@ -101,13 +97,14 @@ func NewCommandRunner(cfg CommandRunnerConfig) *CommandRunner {
 	}
 
 	return &CommandRunner{
-		stdin:          stdin,
-		stdout:         stdout,
-		stderr:         stderr,
-		version:        cfg.Version,
-		buildDate:      cfg.BuildDate,
-		sessionStore:   sessionStore,
-		passwordReader: passwordReader,
+		stdin:            stdin,
+		stdout:           stdout,
+		stderr:           stderr,
+		version:          cfg.Version,
+		buildDate:        cfg.BuildDate,
+		sessionStore:     sessionStore,
+		passwordReader:   passwordReader,
+		allowInsecureTLS: cfg.AllowInsecureTLS || insecureTLSAllowedFromEnv(),
 	}
 }
 
@@ -171,14 +168,9 @@ func (r *CommandRunner) Run(args []string) int {
 }
 
 func (r *CommandRunner) runVersion(args []string, defaults commonFlags) int {
-	requestedOutput := requestedOutput(args, defaults.output)
-	flags, err := parseCommandFlags("version", args, defaults, nil)
-	if err != nil {
-		return r.fail(requestedOutput, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		})
+	flags, requested, cliErr := r.parseCLICommand("version", args, defaults, nil)
+	if cliErr != nil {
+		return r.fail(requested, *cliErr)
 	}
 
 	return r.writeOutput(flags.output, versionOutput{
@@ -189,287 +181,135 @@ func (r *CommandRunner) runVersion(args []string, defaults commonFlags) int {
 
 func (r *CommandRunner) runRegister(args []string, defaults commonFlags) int {
 	var username string
-	requestedOutput := requestedOutput(args, defaults.output)
-	flags, err := parseCommandFlags("register", args, defaults, func(set *flag.FlagSet) {
-		set.StringVar(&username, "username", "", "username")
-	})
-	if err != nil {
-		return r.fail(requestedOutput, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		})
-	}
+	return r.runServerCommand(
+		"register",
+		args,
+		defaults,
+		func(set *flag.FlagSet) {
+			set.StringVar(&username, "username", "", "username")
+		},
+		func(flags commonFlags) *cliError {
+			if cliErr := requiredValueCLIError(flags.server, "server URL"); cliErr != nil {
+				return cliErr
+			}
+			return requiredValueCLIError(username, "username")
+		},
+		func(flags commonFlags, apiClient *Client) int {
+			password, cliErr := r.readSecret("master password: ", flags.output)
+			if cliErr != nil {
+				return r.fail(flags.output, *cliErr)
+			}
 
-	if strings.TrimSpace(flags.server) == "" {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  "server URL is required",
-		})
-	}
-	if strings.TrimSpace(username) == "" {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  "username is required",
-		})
-	}
+			response, err := apiClient.Register(context.Background(), domain.RegisterRequest{
+				Username: username,
+				Password: password,
+			})
+			if err != nil {
+				return r.fail(flags.output, r.mapCommandError(err))
+			}
+			if err := validateEncryptionMetadata(response.EncryptionMetadata); err != nil {
+				return r.fail(flags.output, *internalCLIError(err.Error()))
+			}
 
-	password, err := r.passwordReader("master password: ")
-	if err != nil {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeError,
-			Code:     domain.ErrorCodeInternalError,
-			Message:  "failed to read password",
-		})
-	}
-
-	apiClient, err := r.newAPIClient(flags, "")
-	if err != nil {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		})
-	}
-
-	response, err := apiClient.Register(context.Background(), domain.RegisterRequest{
-		Username: username,
-		Password: password,
-	})
-	if err != nil {
-		return r.fail(flags.output, r.mapCommandError(err))
-	}
-
-	return r.writeOutput(flags.output, commandStatus{
-		Status: "user registered",
-		UserID: response.UserID,
-	}, "user registered\n")
+			return r.writeOutput(flags.output, commandStatus{
+				Status: "user registered",
+				UserID: response.UserID,
+			}, "user registered\n")
+		},
+	)
 }
 
 func (r *CommandRunner) runLogin(args []string, defaults commonFlags) int {
 	var username string
-	requestedOutput := requestedOutput(args, defaults.output)
-	flags, err := parseCommandFlags("login", args, defaults, func(set *flag.FlagSet) {
-		set.StringVar(&username, "username", "", "username")
-	})
-	if err != nil {
-		return r.fail(requestedOutput, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		})
-	}
+	return r.runServerCommand(
+		"login",
+		args,
+		defaults,
+		func(set *flag.FlagSet) {
+			set.StringVar(&username, "username", "", "username")
+		},
+		func(flags commonFlags) *cliError {
+			if cliErr := requiredValueCLIError(flags.server, "server URL"); cliErr != nil {
+				return cliErr
+			}
+			return requiredValueCLIError(username, "username")
+		},
+		func(flags commonFlags, apiClient *Client) int {
+			password, cliErr := r.readSecret("master password: ", flags.output)
+			if cliErr != nil {
+				return r.fail(flags.output, *cliErr)
+			}
 
-	if strings.TrimSpace(flags.server) == "" {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  "server URL is required",
-		})
-	}
-	if strings.TrimSpace(username) == "" {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  "username is required",
-		})
-	}
+			response, err := apiClient.Login(context.Background(), domain.LoginRequest{
+				Username: username,
+				Password: password,
+			})
+			if err != nil {
+				return r.fail(flags.output, r.mapCommandError(err))
+			}
+			if err := validateEncryptionMetadata(response.EncryptionMetadata); err != nil {
+				return r.fail(flags.output, *internalCLIError(err.Error()))
+			}
 
-	password, err := r.passwordReader("master password: ")
-	if err != nil {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeError,
-			Code:     domain.ErrorCodeInternalError,
-			Message:  "failed to read password",
-		})
-	}
+			if err := r.sessionStore.Write(Session{
+				Token:              response.Token,
+				ServerURL:          flags.server,
+				EncryptionMetadata: response.EncryptionMetadata,
+			}); err != nil {
+				return r.fail(flags.output, *internalCLIError("failed to save session"))
+			}
 
-	apiClient, err := r.newAPIClient(flags, "")
-	if err != nil {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		})
-	}
-
-	response, err := apiClient.Login(context.Background(), domain.LoginRequest{
-		Username: username,
-		Password: password,
-	})
-	if err != nil {
-		return r.fail(flags.output, r.mapCommandError(err))
-	}
-
-	if err := r.sessionStore.Write(Session{
-		Token:     response.Token,
-		ServerURL: flags.server,
-	}); err != nil {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeError,
-			Code:     domain.ErrorCodeInternalError,
-			Message:  "failed to save session",
-		})
-	}
-
-	expiresAt := response.ExpiresAt
-	return r.writeOutput(flags.output, commandStatus{
-		Status:    "login successful",
-		ExpiresAt: &expiresAt,
-	}, "login successful\n")
+			expiresAt := response.ExpiresAt
+			return r.writeOutput(flags.output, commandStatus{
+				Status:    "login successful",
+				ExpiresAt: &expiresAt,
+			}, "login successful\n")
+		},
+	)
 }
 
 func (r *CommandRunner) runLogout(args []string, defaults commonFlags) int {
-	requestedOutput := requestedOutput(args, defaults.output)
-	flags, err := parseCommandFlags("logout", args, defaults, nil)
-	if err != nil {
-		return r.fail(requestedOutput, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		})
-	}
+	return r.runAuthenticatedCommand(
+		"logout",
+		args,
+		defaults,
+		nil,
+		nil,
+		func(flags commonFlags, apiClient *Client, _ *SessionContext) int {
+			logoutErr := apiClient.Logout(context.Background())
+			if logoutErr != nil {
+				return r.fail(flags.output, r.mapCommandError(logoutErr))
+			}
 
-	session, err := r.sessionStore.Read()
-	if err != nil {
-		if errors.Is(err, ErrSessionNotFound) {
-			return r.fail(flags.output, cliError{
-				ExitCode: exitCodeAuth,
-				Code:     domain.ErrorCodeUnauthorized,
-				Message:  "no active session",
-			})
-		}
+			if err := r.sessionStore.Delete(); err != nil {
+				return r.fail(flags.output, *internalCLIError("failed to delete session"))
+			}
 
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeError,
-			Code:     domain.ErrorCodeInternalError,
-			Message:  "failed to read session",
-		})
-	}
-
-	serverURL := session.ServerURL
-	if strings.TrimSpace(flags.server) != "" {
-		serverURL = flags.server
-	}
-
-	apiClient, err := r.newAPIClient(commonFlags{
-		server:   serverURL,
-		timeout:  flags.timeout,
-		output:   flags.output,
-		insecure: flags.insecure,
-	}, session.Token)
-	if err != nil {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeUsage,
-			Code:     domain.ErrorCodeInvalidRequest,
-			Message:  err.Error(),
-		})
-	}
-
-	logoutErr := apiClient.Logout(context.Background())
-	if logoutErr != nil {
-		var apiErr *APIError
-		if !errors.As(logoutErr, &apiErr) || apiErr.Code != domain.ErrorCodeUnauthorized {
-			return r.fail(flags.output, r.mapCommandError(logoutErr))
-		}
-	}
-
-	if err := r.sessionStore.Delete(); err != nil {
-		return r.fail(flags.output, cliError{
-			ExitCode: exitCodeError,
-			Code:     domain.ErrorCodeInternalError,
-			Message:  "failed to delete session",
-		})
-	}
-
-	return r.writeOutput(flags.output, commandStatus{
-		Status: "logout successful",
-	}, "logout successful\n")
+			return r.writeOutput(flags.output, commandStatus{
+				Status: "logout successful",
+			}, "logout successful\n")
+		},
+	)
 }
 
 func (r *CommandRunner) newAPIClient(flags commonFlags, token string) (*Client, error) {
 	return New(Config{
-		BaseURL:     flags.server,
-		Timeout:     flags.timeout,
-		InsecureTLS: flags.insecure,
-		Token:       token,
+		BaseURL:          flags.server,
+		Timeout:          flags.timeout,
+		InsecureTLS:      flags.insecure,
+		AllowInsecureTLS: r.allowInsecureTLS,
+		WarningWriter:    r.stderr,
+		Token:            token,
 	})
 }
 
-func (r *CommandRunner) parseRootFlags(args []string) (commonFlags, []string, error) {
-	flags := commonFlags{
-		timeout: defaultTimeout,
-		output:  OutputText,
+func (r *CommandRunner) newCommandAPIClient(flags commonFlags) (*Client, *cliError) {
+	apiClient, err := r.newAPIClient(flags, "")
+	if err != nil {
+		return nil, usageCLIError(err.Error())
 	}
 
-	set := flag.NewFlagSet("gopherspass", flag.ContinueOnError)
-	set.SetOutput(io.Discard)
-	bindCommonFlags(set, &flags)
-	if err := set.Parse(args); err != nil {
-		return commonFlags{}, nil, err
-	}
-	if err := validateOutput(flags.output); err != nil {
-		return commonFlags{}, nil, err
-	}
-
-	return flags, set.Args(), nil
-}
-
-func parseCommandFlags(name string, args []string, defaults commonFlags, extra func(*flag.FlagSet)) (commonFlags, error) {
-	flags := defaults
-	set := flag.NewFlagSet(name, flag.ContinueOnError)
-	set.SetOutput(io.Discard)
-	bindCommonFlags(set, &flags)
-	if extra != nil {
-		extra(set)
-	}
-	if err := set.Parse(args); err != nil {
-		return commonFlags{}, err
-	}
-	if len(set.Args()) != 0 {
-		return commonFlags{}, fmt.Errorf("unexpected arguments: %s", strings.Join(set.Args(), " "))
-	}
-	if err := validateOutput(flags.output); err != nil {
-		return commonFlags{}, err
-	}
-
-	return flags, nil
-}
-
-func bindCommonFlags(set *flag.FlagSet, flags *commonFlags) {
-	set.StringVar(&flags.server, "server", flags.server, "server base URL")
-	set.DurationVar(&flags.timeout, "timeout", flags.timeout, "request timeout")
-	set.StringVar(&flags.output, "output", flags.output, "output format: text or json")
-	set.BoolVar(&flags.insecure, "insecure", flags.insecure, "disable TLS verification")
-}
-
-func validateOutput(output string) error {
-	switch strings.ToLower(strings.TrimSpace(output)) {
-	case "", OutputText, OutputJSON:
-		return nil
-	default:
-		return fmt.Errorf("unsupported output format: %s", output)
-	}
-}
-
-func requestedOutput(args []string, defaultOutput string) string {
-	for i := 0; i < len(args); i++ {
-		argument := strings.TrimSpace(args[i])
-		switch {
-		case argument == "--output" && i+1 < len(args):
-			if normalizedOutput(args[i+1]) == OutputJSON {
-				return OutputJSON
-			}
-		case strings.HasPrefix(argument, "--output="):
-			if normalizedOutput(strings.TrimPrefix(argument, "--output=")) == OutputJSON {
-				return OutputJSON
-			}
-		}
-	}
-
-	return normalizedOutput(defaultOutput)
+	return apiClient, nil
 }
 
 func (r *CommandRunner) writeOutput(output string, payload any, text string) int {
@@ -569,7 +409,7 @@ func (r *CommandRunner) printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  --server <url>       base server URL")
 	fmt.Fprintln(w, "  --timeout <duration> request timeout")
 	fmt.Fprintln(w, "  --output <format>    text or json")
-	fmt.Fprintln(w, "  --insecure           disable TLS verification")
+	fmt.Fprintf(w, "  --insecure           disable TLS verification (requires %s=1)\n", sharedconfig.EnvAllowInsecureTLS)
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "commands:")
 	fmt.Fprintln(w, "  version    print client version information")

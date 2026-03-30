@@ -4,11 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/avitamin/gopherspass/internal/domain"
 )
 
 const (
@@ -19,8 +20,9 @@ const (
 var ErrSessionNotFound = errors.New("session not found")
 
 type Session struct {
-	Token     string `json:"token"`
-	ServerURL string `json:"server_url"`
+	Token              string                    `json:"token"`
+	ServerURL          string                    `json:"server_url"`
+	EncryptionMetadata domain.EncryptionMetadata `json:"encryption_metadata"`
 }
 
 type SessionStore struct {
@@ -68,15 +70,11 @@ func (s *SessionStore) Read() (*Session, error) {
 	defer file.Close()
 
 	var session Session
-	decoder := json.NewDecoder(file)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&session); err != nil {
-		return nil, fmt.Errorf("decode session file: %w", err)
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		if err == nil {
+	if err := domain.DecodeStrictJSON(file, &session); err != nil {
+		if errors.Is(err, domain.ErrExtraJSONValues) {
 			return nil, errors.New("session file must contain a single JSON object")
 		}
+
 		return nil, fmt.Errorf("decode session file: %w", err)
 	}
 

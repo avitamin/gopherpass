@@ -14,7 +14,7 @@ import (
 
 const defaultTestPostgresDSN = "postgres://postgres:postgres@127.0.0.1:5433/postgres?sslmode=disable"
 
-func openIntegrationDB(t *testing.T) *sql.DB {
+func openIntegrationDB(t testing.TB) *sql.DB {
 	t.Helper()
 
 	dsn := createIsolatedTestDSN(t)
@@ -34,7 +34,7 @@ func openIntegrationDB(t *testing.T) *sql.DB {
 	return db
 }
 
-func createIsolatedTestDSN(t *testing.T) string {
+func createIsolatedTestDSN(t testing.TB) string {
 	t.Helper()
 
 	adminDSN := testPostgresDSN()

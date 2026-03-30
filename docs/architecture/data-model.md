@@ -1,5 +1,14 @@
 # Модель данных Gopherspass
 
+## Статус документа
+
+Этот документ человекочитаемо описывает модель данных для разработчиков и AI-агентов.
+
+Канонический source of truth:
+- SQL-схема: `migrations/*.sql`
+- transport DTO: `internal/domain`
+- server persistence semantics: `internal/server/store.go`
+
 ## Обзор
 
 Модель данных намеренно разделена на:
@@ -17,23 +26,26 @@
 - `username`
 - `password_hash`
 - `password_salt`
+- `encryption_salt`
 - `created_at`
 
 Ограничения:
 - `username` должен быть уникальным
 - `password_hash` никогда не хранит plaintext
 - `password_salt` используется для проверки пароля на сервере и не должен трактоваться как готовый ключ шифрования или как замена domain-separated client KDF
+- `encryption_salt` должен быть случайным, non-null и возвращаться клиенту как non-secret metadata для item key derivation
 
 ### Session
 
 Поля:
-- `token`
+- колонка `token`, которая хранит digest bearer token
 - `user_id`
 - `created_at`
 - `expires_at`
 
 Ограничения:
-- `token` должен быть уникальным и непредсказуемым
+- raw bearer token возвращается клиенту один раз и не должен сохраняться в БД в replayable виде
+- digest в колонке `token` должен быть уникальным
 - просроченные сессии считаются невалидными
 
 ### Item

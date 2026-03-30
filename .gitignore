@@ -16,3 +16,9 @@ coverage.out
 # Local environment overrides
 .env
 .vscode/
+.codex/config.toml
+
+# JetBrains project files
+.idea/*
+!.idea/go.imports.xml
+!.idea/.gitignore

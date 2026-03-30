@@ -1,0 +1,24 @@
+[agents]
+max_threads = 6
+max_depth = 1
+job_max_runtime_seconds = 1800
+
+[mcp_servers.goland]
+command = "/path/to/jbr/bin/java"
+args = [
+  "-classpath",
+  "/path/to/mcpserver-frontend.jar:/path/to/util-8.jar:/path/to/kotlinx.coroutines.core.jar:/path/to/ktor.client.cio.jar:/path/to/ktor.client.jar:/path/to/ktor.network.tls.jar:/path/to/ktor.io.jar:/path/to/ktor.utils.jar:/path/to/kotlinx.io.jar:/path/to/kotlinx.serialization.core.jar:/path/to/kotlinx.serialization.json.jar",
+  "com.intellij.mcpserver.stdio.McpStdioRunnerKt",
+]
+
+[mcp_servers.goland.env]
+IJ_MCP_SERVER_PORT = "64342"
+
+[mcp_servers.goland.tools.search_file]
+approval_mode = "approve"
+
+[mcp_servers.goland.tools.search_text]
+approval_mode = "approve"
+
+[mcp_servers.goland.tools.get_file_text_by_path]
+approval_mode = "approve"

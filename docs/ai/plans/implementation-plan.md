@@ -58,7 +58,7 @@
 
 ### Риски
 
-- риск: расхождение HTTP-контрактов с `docs/api.md`
+- риск: расхождение HTTP-контрактов с `docs/contracts/api-v1.md`
   mitigation: зафиксировать DTO и handler-status codes до написания CLI.
 - риск: сервер начнет принимать или логировать plaintext
   mitigation: серверные модели принимают только envelope-поля `type`, `ciphertext`, `nonce`, `version`.
@@ -71,7 +71,7 @@
 
 ### Обратная совместимость
 
-- стратегия: считать `docs/api.md`, `docs/security.md`, `docs/data-model.md` и ADR-0001..0005 публичным контрактом MVP; новые изменения реализовывать без изменения URL, error shape, item type enum и семантики `version`.
+- стратегия: считать `docs/contracts/api-v1.md`, `docs/architecture/security-model.md`, `docs/architecture/data-model.md` и ADR-0001..0005 публичным контрактом MVP; новые изменения реализовывать без изменения URL, error shape, item type enum и семантики `version`.
 
 ---
 
@@ -100,7 +100,7 @@
 ### Task ID: T1
 
 - Goal: разделить entrypoint CLI и сервера, добавить build info.
-- Input: `main.go`, ADR-0001, `docs/cli.md`.
+- Input: `main.go`, ADR-0001, `docs/contracts/cli-usage.md`.
 - Output: CLI entrypoint, server entrypoint, shared build metadata.
 - Type: modify
 - Constraints:
@@ -122,7 +122,7 @@
 ### Task ID: T2
 
 - Goal: определить общие domain- и transport-типы для auth, items и errors.
-- Input: `docs/api.md`, `docs/data-model.md`, `docs/security.md`.
+- Input: `docs/contracts/api-v1.md`, `docs/architecture/data-model.md`, `docs/architecture/security-model.md`.
 - Output: компилируемый пакет `internal/domain` с DTO и error codes.
 - Type: create
 - Constraints:
@@ -130,7 +130,7 @@
   - минимальные изменения
   - не смешивать transport DTO и CLI formatting logic
 - Acceptance:
-  - пакет `internal/domain` содержит DTO для auth и items, покрывающие запросы и ответы из `docs/api.md`
+  - пакет `internal/domain` содержит DTO для auth и items, покрывающие запросы и ответы из `docs/contracts/api-v1.md`
   - item types и error codes заданы как явные константы
   - transport DTO не содержат CLI-specific formatting logic
 - Required tests:
@@ -138,7 +138,7 @@
 - Verification:
   - `go test ./internal/domain`
 - Reject if:
-  - коды ошибок или item types расходятся с `docs/api.md`
+  - коды ошибок или item types расходятся с `docs/contracts/api-v1.md`
   - DTO дублируются между клиентом и сервером без причины
 
 ### Task ID: T3
@@ -245,10 +245,10 @@
 - Constraints:
   - изменять существующее по возможности
   - минимальные изменения
-  - строго соблюдать status codes из `docs/api.md`
+  - строго соблюдать status codes из `docs/contracts/api-v1.md`
 - Acceptance:
   - `GET /healthz` возвращает `200` и JSON-статус без зависимости от auth
-  - `POST /api/v1/auth/register`, `login`, `logout` возвращают status codes и response body по `docs/api.md`
+  - `POST /api/v1/auth/register`, `login`, `logout` возвращают status codes и response body по `docs/contracts/api-v1.md`
   - все не-2xx ответы используют единый формат `{error,message}`
 - Required tests:
   - handler tests для `healthz`, `register`, `login`, `logout`
@@ -256,7 +256,7 @@
 - Verification:
   - `go test ./internal/server`
 - Reject if:
-  - status codes расходятся с `docs/api.md`
+  - status codes расходятся с `docs/contracts/api-v1.md`
   - error responses имеют несовместимую форму
 
 ### Task ID: T8
@@ -295,7 +295,7 @@
   - list не должен возвращать plaintext-derived поля
 - Acceptance:
   - все `/api/v1/items*` endpoints требуют валидный bearer token
-  - create/list/get/update/delete возвращают тела и status codes по `docs/api.md`
+  - create/list/get/update/delete возвращают тела и status codes по `docs/contracts/api-v1.md`
   - list не раскрывает ciphertext, nonce или plaintext-derived поля, кроме задокументированной safe summary
 - Required tests:
   - handler tests на authorized create/list/get/update/delete
@@ -447,7 +447,7 @@
 
 ### Instruction T2
 
-1. Найти `docs/api.md` и `docs/data-model.md`.
+1. Найти `docs/contracts/api-v1.md` и `docs/architecture/data-model.md`.
 2. Изменить: ввести единый пакет типов в `internal/domain/auth.go`, `internal/domain/item.go`, `internal/domain/errors.go`.
 3. Добавить: константы item types, error codes, request/response DTO для auth и items.
 4. Проверить:
@@ -615,7 +615,7 @@
 
 ### Instruction T14
 
-1. Найти `docs/cli.md`, `docs/api.md`, `docs/security.md`.
+1. Найти `docs/contracts/cli-usage.md`, `docs/contracts/api-v1.md`, `docs/architecture/security-model.md`.
 2. Изменить: обновить документацию по фактическим именам файлов, командам запуска и тестовым командам.
 3. Добавить: короткий раздел с bootstrap-порядком запуска сервера и CLI.
 4. Проверить:
