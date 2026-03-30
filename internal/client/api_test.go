@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -193,7 +194,7 @@ func TestClientLogin(t *testing.T) {
 		}
 
 		var req domain.LoginRequest
-		decodeRequestJSON(t, r, &req)
+		req = decodeRequestJSON[domain.LoginRequest](t, r)
 		if req.Username != "alice" || req.Password != "secret" {
 			t.Fatalf("login request = %+v", req)
 		}
@@ -258,7 +259,7 @@ func TestClientCreateItem(t *testing.T) {
 		}
 
 		var req domain.CreateItemRequest
-		decodeRequestJSON(t, r, &req)
+		req = decodeRequestJSON[domain.CreateItemRequest](t, r)
 		if req.Type != domain.ItemTypeText || req.Ciphertext != "ciphertext" || req.Nonce != "nonce" {
 			t.Fatalf("create item request = %+v", req)
 		}
@@ -331,7 +332,7 @@ func TestClientUpdateItem(t *testing.T) {
 		}
 
 		var req domain.UpdateItemRequest
-		decodeRequestJSON(t, r, &req)
+		req = decodeRequestJSON[domain.UpdateItemRequest](t, r)
 		if req.Type != domain.ItemTypeText || req.Version != 3 {
 			t.Fatalf("update item request = %+v", req)
 		}
@@ -576,12 +577,21 @@ func newJSONTLSServer(t *testing.T, handler func(http.ResponseWriter, *http.Requ
 	return server
 }
 
-func decodeRequestJSON(t *testing.T, r *http.Request, target any) {
+func mustDecodeJSON[T any](t *testing.T, r io.Reader) T {
+	t.Helper()
+
+	var decoded T
+	if err := json.NewDecoder(r).Decode(&decoded); err != nil {
+		t.Fatalf("decode JSON: %v", err)
+	}
+
+	return decoded
+}
+
+func decodeRequestJSON[T any](t *testing.T, r *http.Request) T {
 	t.Helper()
 
 	defer r.Body.Close()
 
-	if err := json.NewDecoder(r.Body).Decode(target); err != nil {
-		t.Fatalf("decode request JSON: %v", err)
-	}
+	return mustDecodeJSON[T](t, r.Body)
 }

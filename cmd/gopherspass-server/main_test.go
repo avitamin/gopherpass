@@ -436,10 +436,7 @@ func assertHealthz(t *testing.T, baseURL string) {
 		t.Fatalf("healthz status = %d, want %d", response.StatusCode, http.StatusOK)
 	}
 
-	var payload domain.HealthResponse
-	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
-		t.Fatalf("decode healthz response: %v", err)
-	}
+	payload := mustDecodeJSON[domain.HealthResponse](t, response.Body)
 
 	if payload.Status != "ok" {
 		t.Fatalf("healthz payload status = %q, want ok", payload.Status)
@@ -475,8 +472,14 @@ func postJSON[T any](t *testing.T, url string, payload any, token string) T {
 		t.Fatalf("status = %d, error = %+v", response.StatusCode, errorResponse)
 	}
 
+	return mustDecodeJSON[T](t, response.Body)
+}
+
+func mustDecodeJSON[T any](t *testing.T, r io.Reader) T {
+	t.Helper()
+
 	var decoded T
-	if err := json.NewDecoder(response.Body).Decode(&decoded); err != nil {
+	if err := json.NewDecoder(r).Decode(&decoded); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
 

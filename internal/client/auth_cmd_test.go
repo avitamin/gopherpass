@@ -28,8 +28,7 @@ func TestCommandRunnerLoginStoresSession(t *testing.T) {
 			t.Fatalf("path = %s, want %s", r.URL.Path, "/api/v1/auth/login")
 		}
 
-		var request domain.LoginRequest
-		decodeClientRequestJSON(t, r, &request)
+		request := decodeClientRequestJSON[domain.LoginRequest](t, r)
 		if request.Username != "alice" || request.Password != "secret-password" {
 			t.Fatalf("request = %+v", request)
 		}
@@ -253,8 +252,7 @@ func TestCommandRunnerRegisterJSON(t *testing.T) {
 			t.Fatalf("path = %s, want %s", r.URL.Path, "/api/v1/auth/register")
 		}
 
-		var request domain.RegisterRequest
-		decodeClientRequestJSON(t, r, &request)
+		request := decodeClientRequestJSON[domain.RegisterRequest](t, r)
 		if request.Username != "alice" || request.Password != "secret-password" {
 			t.Fatalf("request = %+v", request)
 		}
@@ -870,12 +868,12 @@ func newTestSessionStore(t *testing.T) *SessionStore {
 	}
 }
 
-func decodeClientRequestJSON(t *testing.T, r *http.Request, target any) {
+func decodeClientRequestJSON[T any](t *testing.T, r *http.Request) T {
 	t.Helper()
 
-	if err := json.NewDecoder(r.Body).Decode(target); err != nil {
-		t.Fatalf("json decode error = %v", err)
-	}
+	defer r.Body.Close()
+
+	return mustDecodeJSON[T](t, r.Body)
 }
 
 func supportedTestEncryptionMetadata() domain.EncryptionMetadata {

@@ -42,7 +42,7 @@ func TestHandlerHealthz(t *testing.T) {
 	}
 
 	var response domain.HealthResponse
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.HealthResponse](t, recorder)
 
 	if response.Status != "ok" {
 		t.Fatalf("status payload = %q, want ok", response.Status)
@@ -471,7 +471,7 @@ func TestHandlerRegister(t *testing.T) {
 	}
 
 	var response domain.RegisterResponse
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.RegisterResponse](t, recorder)
 
 	if response.UserID != "usr_123" {
 		t.Fatalf("user_id = %q, want %q", response.UserID, "usr_123")
@@ -577,7 +577,7 @@ func TestHandlerLoginResponsesAreUniformForUnknownAndExistingUsers(t *testing.T)
 		}
 
 		var response domain.ErrorResponse
-		decodeResponseJSON(t, recorder, &response)
+		response = decodeResponseJSON[domain.ErrorResponse](t, recorder)
 
 		if response.Error != domain.ErrorCodeInvalidCredentials {
 			t.Fatalf("%s error code = %q, want %q", tc.name, response.Error, domain.ErrorCodeInvalidCredentials)
@@ -689,7 +689,7 @@ func TestHandlerLogin(t *testing.T) {
 	}
 
 	var response domain.LoginResponse
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.LoginResponse](t, recorder)
 
 	if response.Token != "opaque-session-token" {
 		t.Fatalf("token = %q, want %q", response.Token, "opaque-session-token")
@@ -907,7 +907,7 @@ func TestHandlerCreateItemAuthorized(t *testing.T) {
 	}
 
 	var response domain.CreateItemResponse
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.CreateItemResponse](t, recorder)
 
 	if response.ID != "itm_123" {
 		t.Fatalf("id = %q, want %q", response.ID, "itm_123")
@@ -960,7 +960,7 @@ func TestHandlerListItemsAuthorizedSafeSummary(t *testing.T) {
 	}
 
 	var response domain.ListItemsResponse
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.ListItemsResponse](t, recorder)
 
 	if len(response.Items) != 1 {
 		t.Fatalf("items len = %d, want %d", len(response.Items), 1)
@@ -1012,7 +1012,7 @@ func TestHandlerGetItemAuthorized(t *testing.T) {
 	}
 
 	var response domain.ItemEnvelope
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.ItemEnvelope](t, recorder)
 
 	if response.ID != "itm_123" || response.Type != domain.ItemTypeCard || response.Ciphertext != "ciphertext-1" || response.Nonce != "nonce-1" || response.Version != 3 {
 		t.Fatalf("response = %+v", response)
@@ -1060,7 +1060,7 @@ func TestHandlerUpdateItemAuthorized(t *testing.T) {
 	}
 
 	var response domain.UpdateItemResponse
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.UpdateItemResponse](t, recorder)
 
 	if response.ID != "itm_123" || response.Version != 4 {
 		t.Fatalf("response = %+v", response)
@@ -1306,7 +1306,7 @@ func TestIntegrationNewHandlerAuthFlow(t *testing.T) {
 	}
 
 	var registerResponse domain.RegisterResponse
-	decodeHTTPResponseJSON(t, registerRecorder, &registerResponse)
+	registerResponse = decodeHTTPResponseJSON[domain.RegisterResponse](t, registerRecorder)
 	if !strings.HasPrefix(registerResponse.UserID, "usr_") {
 		t.Fatalf("register user_id = %q, want prefix usr_", registerResponse.UserID)
 	}
@@ -1323,7 +1323,7 @@ func TestIntegrationNewHandlerAuthFlow(t *testing.T) {
 	}
 
 	var loginResponse domain.LoginResponse
-	decodeHTTPResponseJSON(t, loginRecorder, &loginResponse)
+	loginResponse = decodeHTTPResponseJSON[domain.LoginResponse](t, loginRecorder)
 	if loginResponse.Token == "" {
 		t.Fatal("login token is empty")
 	}
@@ -1367,7 +1367,7 @@ func TestIntegrationNewHandlerItemFlow(t *testing.T) {
 	}
 
 	var loginResponse domain.LoginResponse
-	decodeHTTPResponseJSON(t, loginRecorder, &loginResponse)
+	loginResponse = decodeHTTPResponseJSON[domain.LoginResponse](t, loginRecorder)
 	if loginResponse.Token == "" {
 		t.Fatal("login token is empty")
 	}
@@ -1382,7 +1382,7 @@ func TestIntegrationNewHandlerItemFlow(t *testing.T) {
 	}
 
 	var createdItem domain.CreateItemResponse
-	decodeHTTPResponseJSON(t, createResponse, &createdItem)
+	createdItem = decodeHTTPResponseJSON[domain.CreateItemResponse](t, createResponse)
 	if createdItem.ID == "" {
 		t.Fatal("created item id is empty")
 	}
@@ -1396,7 +1396,7 @@ func TestIntegrationNewHandlerItemFlow(t *testing.T) {
 	}
 
 	var listedItems domain.ListItemsResponse
-	decodeHTTPResponseJSON(t, listResponse, &listedItems)
+	listedItems = decodeHTTPResponseJSON[domain.ListItemsResponse](t, listResponse)
 	if len(listedItems.Items) != 1 {
 		t.Fatalf("list items len = %d, want %d", len(listedItems.Items), 1)
 	}
@@ -1410,7 +1410,7 @@ func TestIntegrationNewHandlerItemFlow(t *testing.T) {
 	}
 
 	var envelope domain.ItemEnvelope
-	decodeHTTPResponseJSON(t, getResponse, &envelope)
+	envelope = decodeHTTPResponseJSON[domain.ItemEnvelope](t, getResponse)
 	if envelope.ID != createdItem.ID || envelope.Type != domain.ItemTypeText || envelope.Ciphertext != "ciphertext-1" || envelope.Nonce != "nonce-1" || envelope.Version != 1 {
 		t.Fatalf("get item response = %+v", envelope)
 	}
@@ -1426,7 +1426,7 @@ func TestIntegrationNewHandlerItemFlow(t *testing.T) {
 	}
 
 	var updatedItem domain.UpdateItemResponse
-	decodeHTTPResponseJSON(t, updateResponse, &updatedItem)
+	updatedItem = decodeHTTPResponseJSON[domain.UpdateItemResponse](t, updateResponse)
 	if updatedItem.ID != createdItem.ID || updatedItem.Version != createdItem.Version+1 {
 		t.Fatalf("update item response = %+v", updatedItem)
 	}
@@ -1469,7 +1469,7 @@ func assertIntegrationHealthz(t *testing.T, baseURL string) {
 	}
 
 	var payload domain.HealthResponse
-	decodeHTTPResponseJSON(t, response, &payload)
+	payload = decodeHTTPResponseJSON[domain.HealthResponse](t, response)
 
 	if payload.Status != "ok" {
 		t.Fatalf("healthz payload = %q, want ok", payload.Status)
@@ -1523,7 +1523,7 @@ func assertHTTPErrorResponse(t *testing.T, response *http.Response, wantStatus i
 	}
 
 	var payload domain.ErrorResponse
-	decodeHTTPResponseJSON(t, response, &payload)
+	payload = decodeHTTPResponseJSON[domain.ErrorResponse](t, response)
 
 	if payload.Error != wantCode {
 		t.Fatalf("error code = %q, want %q", payload.Error, wantCode)
@@ -1561,7 +1561,18 @@ func failingItemActions(t *testing.T) itemActions {
 	}
 }
 
-func decodeHTTPResponseJSON(t *testing.T, response *http.Response, dst any) {
+func mustDecodeJSON[T any](t *testing.T, r io.Reader) T {
+	t.Helper()
+
+	var decoded T
+	if err := json.NewDecoder(r).Decode(&decoded); err != nil {
+		t.Fatalf("json.Decode() error = %v", err)
+	}
+
+	return decoded
+}
+
+func decodeHTTPResponseJSON[T any](t *testing.T, response *http.Response) T {
 	t.Helper()
 
 	if got := response.Header.Get("Content-Type"); got != "application/json" {
@@ -1569,21 +1580,22 @@ func decodeHTTPResponseJSON(t *testing.T, response *http.Response, dst any) {
 	}
 
 	defer response.Body.Close()
-	if err := json.NewDecoder(response.Body).Decode(dst); err != nil {
-		t.Fatalf("json.Decode() error = %v", err)
-	}
+	return mustDecodeJSON[T](t, response.Body)
 }
 
-func decodeResponseJSON(t *testing.T, recorder *httptest.ResponseRecorder, dst any) {
+func decodeResponseJSON[T any](t *testing.T, recorder *httptest.ResponseRecorder) T {
 	t.Helper()
 
 	if got := recorder.Header().Get("Content-Type"); got != "application/json" {
 		t.Fatalf("Content-Type = %q, want %q", got, "application/json")
 	}
 
-	if err := json.Unmarshal(recorder.Body.Bytes(), dst); err != nil {
+	var decoded T
+	if err := json.Unmarshal(recorder.Body.Bytes(), &decoded); err != nil {
 		t.Fatalf("json.Unmarshal() error = %v", err)
 	}
+
+	return decoded
 }
 
 func assertErrorResponse(t *testing.T, recorder *httptest.ResponseRecorder, wantStatus int, wantCode string) {
@@ -1594,7 +1606,7 @@ func assertErrorResponse(t *testing.T, recorder *httptest.ResponseRecorder, want
 	}
 
 	var response domain.ErrorResponse
-	decodeResponseJSON(t, recorder, &response)
+	response = decodeResponseJSON[domain.ErrorResponse](t, recorder)
 
 	if response.Error != wantCode {
 		t.Fatalf("error code = %q, want %q", response.Error, wantCode)

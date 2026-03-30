@@ -32,7 +32,7 @@ func TestCommandRunnerAddLoginPasswordEncryptsBeforeSendAndMapsType(t *testing.T
 			t.Fatalf("Authorization header = %q, want %q", got, "Bearer opaque-session-token")
 		}
 
-		decodeClientRequestJSON(t, r, &captured)
+		captured = decodeClientRequestJSON[domain.CreateItemRequest](t, r)
 		if captured.Type != domain.ItemTypeLoginPassword {
 			t.Fatalf("type = %q, want %q", captured.Type, domain.ItemTypeLoginPassword)
 		}
@@ -111,8 +111,7 @@ func TestCommandRunnerAddFileMapsToBinary(t *testing.T) {
 
 	var server *httptest.Server
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request domain.CreateItemRequest
-		decodeClientRequestJSON(t, r, &request)
+		request := decodeClientRequestJSON[domain.CreateItemRequest](t, r)
 		if request.Type != domain.ItemTypeBinary {
 			t.Fatalf("type = %q, want %q", request.Type, domain.ItemTypeBinary)
 		}
@@ -267,8 +266,7 @@ func TestCommandRunnerUpdateEncryptsBeforeSendAndHandlesVersionConflict(t *testi
 				UpdatedAt:  time.Date(2026, 3, 24, 11, 0, 0, 0, time.UTC),
 			})
 		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/items/itm_123":
-			var request domain.UpdateItemRequest
-			decodeClientRequestJSON(t, r, &request)
+			request := decodeClientRequestJSON[domain.UpdateItemRequest](t, r)
 			if request.Type != domain.ItemTypeText || request.Version != 3 {
 				t.Fatalf("request = %+v", request)
 			}
@@ -399,8 +397,7 @@ func TestCommandRunnerAddTextJSON(t *testing.T) {
 
 	store := newTestSessionStore(t)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request domain.CreateItemRequest
-		decodeClientRequestJSON(t, r, &request)
+		request := decodeClientRequestJSON[domain.CreateItemRequest](t, r)
 		if request.Type != domain.ItemTypeText {
 			t.Fatalf("type = %q, want %q", request.Type, domain.ItemTypeText)
 		}

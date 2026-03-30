@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 const (
 	ItemTypeLoginPassword = "login_password"
@@ -17,17 +20,11 @@ var supportedItemTypes = []string{
 }
 
 func ItemTypes() []string {
-	return append([]string(nil), supportedItemTypes...)
+	return slices.Clone(supportedItemTypes)
 }
 
 func IsSupportedItemType(itemType string) bool {
-	for _, supportedType := range supportedItemTypes {
-		if supportedType == itemType {
-			return true
-		}
-	}
-
-	return false
+	return slices.Contains(supportedItemTypes, itemType)
 }
 
 type CreateItemRequest struct {
