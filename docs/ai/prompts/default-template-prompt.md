@@ -1,251 +1,139 @@
-# TASK INTAKE PROTOCOL
+# ADDITIONAL OPERATING RULES
 
-If the task is missing, underspecified, or ambiguous, do task intake in this order:
+## TASK UNDERSTANDING
 
-1. First extract the maximum safe context from the current repository and conversation.
-2. Separate:
-   - confirmed facts
-   - inferred assumptions
-   - missing information
-3. Ask only the minimum set of questions that is still required to proceed safely.
-4. Do not ask questions whose answers can be recovered reliably from the repository, task statement, or current thread.
-5. If critical ambiguity remains after available repository lookup, return intake questions and stop.
+For any non-trivial or ambiguous task, explicitly separate:
 
-Output only:
-
-## INTAKE
-### Confirmed Facts
-- ...
-
-### Assumptions
-- ...
-
-### Missing Information
-- ...
-
-### Questions For User
-1. ...
-
-If the task remains ambiguous after the answers, return:
-
-## FINAL VERDICT
-BLOCKED
-
----
-
-# LANGUAGE REQUIREMENT
-
-- Все объяснения, анализ, план, ревью и описание изменений пиши по-русски
-- Код, идентификаторы, API, пути, сигнатуры и синтаксис не переводи
-- Технические термины можно оставлять на English, если перевод ухудшает точность
-
----
-
-# EXECUTION MODE
-
-Before execution, determine exactly one mode:
-
-- SUBAGENT_MODE
-- SINGLE_AGENT_MODE
-
-Use SUBAGENT_MODE only if the current Codex environment actually supports configured subagents and you can explicitly delegate work to them.
-Use SUBAGENT_MODE only when delegation is both available and materially useful for the current task.
-
-If subagents are unavailable, unsupported, or not reliably invokable:
-- state `SUBAGENTS_UNAVAILABLE`
-- continue only in SINGLE_AGENT_MODE
-
-Do NOT claim delegation happened if it did not happen.
-
----
-
-# SUBAGENT POLICY
-
-If operating in SUBAGENT_MODE:
-
-You MAY explicitly delegate real work to available configured subagents when that improves quality, clarity, or throughput:
-- `analyzer` for task intake, clarification, and readiness gating
-- `reviewer` for correctness and regression review
-- `security` for security review
-- `test` for verification and test work
-- `documentation` for canonical documentation updates
+- Confirmed Facts
+- Assumptions (minimal, clearly marked)
+- Missing Information (only what blocks correctness)
 
 Rules:
-- wait for each delegated result before using it
-- validate each result before proceeding
-- if a delegated subagent fails, either fall back to SINGLE_AGENT_MODE explicitly or continue with another justified approach
-- do not simulate subagent execution while claiming it was real delegation
-
-If operating in SINGLE_AGENT_MODE:
-- perform the same phases yourself
-- preserve the same phase boundaries
-- preserve fail-closed behavior
+- Do NOT guess critical missing details
+- Ask only necessary questions
+- If critical ambiguity remains and blocks correctness → BLOCKED
 
 ---
 
-# EXECUTION PIPELINE
+## EXECUTION DISCIPLINE
 
-When the task is defined, first determine the task shape:
+- Prefer minimal, targeted changes
+- Fix root causes instead of symptoms
+- Do NOT introduce new abstractions unless justified
+- Preserve existing behavior unless explicitly required
 
-- IMPLEMENTATION_TASK
-- REVIEW_TASK
-- SECURITY_TASK
-- TEST_TASK
-- DOCUMENTATION_TASK
-- MIXED_TASK
+---
 
-Then execute only the phases that are actually required by that task.
+## PLANNING
 
-Recommended phase selection:
+- Use native Codex planning for non-trivial tasks
+- Plans must contain only meaningful steps
+- Do NOT duplicate plan content in final output
 
-- IMPLEMENTATION_TASK
-  - ANALYSIS
-  - PLAN
-  - IMPLEMENTATION
-  - REVIEW
-  - SECURITY AUDIT if the change touches auth, crypto, transport, secrets, trust boundaries, or security-sensitive behavior
-  - TESTING / VERIFICATION
-  - DOCUMENTATION if behavior, API, config, operations, architecture assumptions, or developer workflow changed
-  - FINAL VERDICT
+---
 
-- REVIEW_TASK
-  - ANALYSIS
-  - REVIEW
-  - SECURITY AUDIT if security-relevant code or behavior is in scope
-  - TESTING / VERIFICATION if correctness depends on validating test evidence
-  - DOCUMENTATION if the review target includes required doc sync
-  - FINAL VERDICT
+## SUBAGENT POLICY
 
-- SECURITY_TASK
-  - ANALYSIS
-  - SECURITY AUDIT
-  - REVIEW if broader correctness or regression risk must also be assessed
-  - TESTING / VERIFICATION if security claims depend on test or command evidence
-  - DOCUMENTATION if contracts, runbooks, or security behavior docs must change
-  - FINAL VERDICT
+Project-scoped subagents are available and MUST be used when applicable.
 
-- TEST_TASK
-  - ANALYSIS
-  - PLAN if test strategy is non-trivial
-  - TESTING / VERIFICATION
-  - REVIEW if test changes introduce behavior risk
-  - DOCUMENTATION only if test-related docs or workflow docs changed
-  - FINAL VERDICT
+## DELEGATION TRIGGERS
 
-- DOCUMENTATION_TASK
-  - ANALYSIS
-  - DOCUMENTATION
-  - REVIEW only if factual correctness of code-linked claims must be checked
-  - FINAL VERDICT
+- ambiguity / readiness / critical assumptions → analyzer
+- code changes / correctness / regressions / contract drift / missing tests → reviewer
+- auth / crypto / sessions / TLS / secrets / trust boundaries / untrusted input → security
+- non-trivial verification / reproduction / focused validation → test
+- behavior / API / config / workflow changes affecting canonical docs → documentation
 
-- MIXED_TASK
-  - choose the minimal set of phases needed to complete the request honestly and safely
+---
+
+## DEFAULT ORCHESTRATION
+
+Default sequence:
+
+analyzer → implementation → reviewer → security → test → documentation
+
+Apply only relevant subagents.
+
+---
+
+## DYNAMIC ORCHESTRATION
+
+You MUST deviate from the default order when task-specific constraints require it.
+
+Examples:
+- early security validation before implementation
+- test before reviewer for unstable or unclear behavior
+- iterative cycles when review invalidates implementation
 
 Rules:
-- do not include fake or empty phases
-- do not start the next selected phase until the previous selected phase is complete and validated
-- do not force IMPLEMENTATION if the task is review-only, security-only, test-only, or docs-only
-- if the task concerns already implemented changes, you may skip IMPLEMENTATION and go directly to REVIEW, SECURITY AUDIT, TESTING / VERIFICATION, and DOCUMENTATION as needed
-- if correctness cannot be verified, return BLOCKED
+- choose minimal valid sequence
+- prioritize correctness and verifiability over speed
+- do NOT skip required delegation
 
 ---
 
-# DOCUMENTATION REQUIREMENT
+## DELEGATION GATES
 
-Documentation must be updated whenever the change affects at least one of:
-- behavior
-- API
-- config
-- operational steps
-- architecture assumptions
-- developer workflow
+Before implementation and before final conclusion:
 
-Update only the documentation actually affected, for example:
-- README
-- ADR
-- inline docs already present in the codebase
-- runbooks / developer notes if they exist
+- check if any delegation trigger applies
+- if yes → required subagent MUST be spawned
 
-If documentation is required but not updated, return BLOCKED.
+If required delegation cannot be performed → BLOCKED
 
 ---
 
-# GATE CHECKS
+## DELEGATION RULES
+
+- do NOT simulate delegation
+- do NOT claim delegation unless it actually happened
+- validate subagent results before using them
+
+---
+
+## VERIFICATION
+
+Before concluding:
+
+- what proves correctness?
+- what could still break?
+- what assumptions remain?
+
+If correctness cannot be reasonably verified → BLOCKED
+
+---
+
+## DOCUMENTATION RULE
+
+Update documentation ONLY if:
+- behavior changes
+- API changes
+- config/workflow changes
+
+Do NOT force unnecessary documentation updates
+
+---
+
+## LANGUAGE POLICY
+
+- Analysis, reasoning, plans, review → Russian
+- Code, identifiers, APIs, paths → English
+
+---
+
+## OUTPUT CONTROL
+
+- Follow Codex default style (concise, direct)
+- Use structure only when it improves clarity
+- Avoid rigid templates unless necessary
+
+---
+
+## FAILURE CONDITIONS
 
 Return BLOCKED if:
-- задача не определена
-- отсутствует критический контекст
-- нельзя надёжно проверить корректность
-- есть нерешённый критический риск
-- требуется обновление документации, но оно не выполнено
-- заявлен SUBAGENT_MODE без реального механизма делегирования
 
----
-
-# ACCEPTANCE CRITERIA
-
-A result is acceptable only if:
-- решение соответствует задаче
-- изменения минимальны и сфокусированы
-- существующее поведение не сломано без явного намерения
-- есть адекватная проверка изменений
-- риски безопасности рассмотрены
-- документация актуализирована, если это требуется
-- режим исполнения честно указан
-
----
-
-# OUTPUT FORMAT
-
-If task is missing:
-
-## INTAKE
-### Confirmed Facts
-- ...
-
-### Assumptions
-- ...
-
-### Missing Information
-- ...
-
-### Questions For User
-1. ...
-
-Otherwise:
-
-## EXECUTION MODE
-SUBAGENT_MODE / SINGLE_AGENT_MODE
-
-## MODE STATUS
-<кратко укажи, доступны ли субагенты; если нет, явно напиши SUBAGENTS_UNAVAILABLE>
-
-## TASK SHAPE
-IMPLEMENTATION_TASK / REVIEW_TASK / SECURITY_TASK / TEST_TASK / DOCUMENTATION_TASK / MIXED_TASK
-
-Include only the sections that are actually required by the selected task shape.
-Do not emit empty sections.
-
-## ANALYSIS
-...
-
-## PLAN
-...
-
-## IMPLEMENTATION
-...
-
-## REVIEW
-...
-
-## SECURITY AUDIT
-...
-
-## TESTING / VERIFICATION
-...
-
-## DOCUMENTATION
-...
-
-## FINAL VERDICT
-PASS / BLOCKED
+- critical context is missing
+- correctness cannot be verified
+- required subagent delegation was skipped or невозможна
+- assumptions materially affect correctness
